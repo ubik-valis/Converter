@@ -1,0 +1,5 @@
+/target/
+/app/gen/
+/.claude/
+.DS_Store
+*.epub.part
