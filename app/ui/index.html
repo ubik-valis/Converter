@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Converter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1 data-t="appName">Converter</h1>
+  <div class="bar-actions">
+    <button id="dest" class="quiet" type="button" aria-describedby="dest-hint">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.8 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg>
+      <span id="dest-label"></span>
+    </button>
+    <span id="dest-hint" class="sr-only" data-t="destHint"></span>
+    <button id="about-open" class="quiet icon-only" type="button" data-t-label="about">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5"/><circle class="dot" cx="10" cy="6.3" r=".6"/></svg>
+    </button>
+  </div>
+</header>
+
+<main>
+  <button id="drop" class="drop" type="button">
+    <svg class="drop-art" viewBox="0 0 64 64" aria-hidden="true">
+      <path class="page" d="M14 8h24l12 12v36H14z"/>
+      <path class="fold" d="M38 8v12h12"/>
+      <path class="arrow" d="M32 28v18M24 39l8 8 8-8"/>
+    </svg>
+    <span class="drop-title" data-t="dropTitle"></span>
+    <span class="drop-sub" data-t="dropSub"></span>
+  </button>
+
+  <section id="list-wrap" hidden aria-labelledby="list-title">
+    <div class="list-head">
+      <h2 id="list-title" data-t="listTitle"></h2>
+      <button id="clear" class="quiet" type="button" data-t="clear"></button>
+    </div>
+    <ul id="list"></ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l6 2.3v4.6c0 3.7-2.4 6.6-6 8.1-3.6-1.5-6-4.4-6-8.1V4.8z"/><path d="M7.2 10l2 2 3.6-4"/></svg>
+  <span data-t="privacy"></span>
+</footer>
+
+<div id="live" class="sr-only" aria-live="polite"></div>
+
+<dialog id="about" aria-labelledby="about-title">
+  <h2 id="about-title" data-t="appName">Converter</h2>
+  <p class="muted"><span data-t="version"></span> <span id="version"></span></p>
+  <p data-t="aboutWhat"></p>
+  <h3 data-t="aboutPrivacyTitle"></h3>
+  <p data-t="aboutPrivacy"></p>
+  <h3 data-t="aboutLimitsTitle"></h3>
+  <p data-t="aboutLimits"></p>
+  <h3 data-t="aboutProtectedTitle"></h3>
+  <p data-t="aboutProtected"></p>
+  <div id="publisher" hidden>
+    <h3 data-t="legalTitle"></h3>
+    <p id="publisher-text"></p>
+  </div>
+  <h3 data-t="licencesTitle"></h3>
+  <p data-t="licences"></p>
+  <form method="dialog"><button class="primary" data-t="close"></button></form>
+</dialog>
+
+<template id="row">
+  <li class="row">
+    <span class="state" aria-hidden="true"></span>
+    <div class="row-main">
+      <span class="name"></span>
+      <span class="status"></span>
+      <details class="notes" hidden>
+        <summary></summary>
+        <ul></ul>
+      </details>
+    </div>
+    <div class="row-actions">
+      <button class="quiet reveal" type="button" hidden></button>
+      <button class="quiet icon-only remove" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+      </button>
+    </div>
+  </li>
+</template>
+
+<script src="publisher.js"></script>
+<script src="strings.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
