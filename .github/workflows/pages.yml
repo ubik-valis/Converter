@@ -1,0 +1,41 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/pages.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse to publish without the legal notice and privacy policy
+        run: |
+          if grep -rn "TODO-PUBLISHER" site/; then
+            echo "::error::Fill in the publisher details in site/impressum.html and site/privacy.html first."
+            exit 1
+          fi
+      - name: Point the download buttons at this repository
+        run: sed -i "s|REPOSITORY_PLACEHOLDER|${{ github.repository }}|g" site/*.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Converter – turn PDFs into e-books</title>
+<meta name="description" content="A free, offline app that turns PDF documents into reflowable EPUB e-books. For macOS, Windows and Linux.">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./"><img src="icon.png" alt="" width="32" height="32">Converter</a>
+    <nav aria-label="Main">
+      <a href="#install">Install</a>
+      <a href="https://github.com/REPOSITORY_PLACEHOLDER">Source code</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>PDFs that read like books</h1>
+      <p>Drop a PDF in, get an e-book whose text fits your e-reader's screen. No more zooming and scrolling sideways.</p>
+      <div class="buttons">
+        <a class="button primary" href="https://github.com/REPOSITORY_PLACEHOLDER/releases/latest">Download<small>macOS · Windows · Linux</small></a>
+        <a class="button" href="#install">How to install<small>step by step</small></a>
+      </div>
+      <p class="note">Free and open source. Works offline.</p>
+    </section>
+
+    <section class="grid" aria-label="What it does">
+      <div class="card"><h2>Real paragraphs</h2><p>Lines are joined back into paragraphs across columns and pages, and words split at line ends are put back together.</p></div>
+      <div class="card"><h2>Clean pages</h2><p>Running headers, footers and page numbers are removed. Multi-column pages are read in the right order.</p></div>
+      <div class="card"><h2>Structure kept</h2><p>Headings, a table of contents, lists, code, bold and italic text and pictures are carried over.</p></div>
+      <div class="card"><h2>Private by design</h2><p>Everything happens on your computer. No account, no upload, no tracking.</p></div>
+    </section>
+
+    <section class="plain" id="install">
+      <h2>Install</h2>
+      <ol class="steps">
+        <li>Open the <a href="https://github.com/REPOSITORY_PLACEHOLDER/releases/latest">latest release</a>.</li>
+        <li>Download the file for your computer:
+          <ul>
+            <li><strong>macOS</strong> – the <code>.dmg</code> file (<code>aarch64</code> for Apple silicon, <code>x64</code> for Intel). Open it and drag the app to Applications.</li>
+            <li><strong>Windows</strong> – the <code>-setup.exe</code> file. Run it.</li>
+            <li><strong>Linux</strong> – the <code>.AppImage</code> (make it executable and run it), or the <code>.deb</code> / <code>.rpm</code> package.</li>
+          </ul>
+        </li>
+        <li>Open the app and drop your PDFs on the window.</li>
+      </ol>
+      <p>Prefer the terminal? Each release also has a command-line tool:</p>
+      <pre><code>converter book.pdf -o book.epub</code></pre>
+    </section>
+
+    <section class="plain">
+      <h2>Good to know</h2>
+      <ul>
+        <li>The result is an EPUB file. For Kindle, send it with Amazon's Send to Kindle.</li>
+        <li>Tables, formulas and scanned pages without a text layer are not reconstructed yet.</li>
+        <li>PDFs that need a password or forbid copying are not converted. The app does not remove copy protection.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>Converter is open-source software.</span>
+    <nav aria-label="Legal">
+      <a href="impressum.html">Impressum</a>
+      <a href="privacy.html">Privacy / Datenschutz</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
