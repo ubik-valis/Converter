@@ -1,0 +1,483 @@
+//! PDF reading. Everything engine-specific lives here; the rest of the crate
+//! only sees [`RawDoc`].
+
+use crate::error::Error;
+use pdf_oxide::extractors::images::{ColorSpace, ImageData};
+use pdf_oxide::layout::TextChar;
+use pdf_oxide::object::Object;
+use pdf_oxide::{Destination, OutlineItem, PdfDocument};
+
+/// One glyph, in display coordinates: origin top-left, y grows downwards,
+/// unit is the PDF point, page rotation already applied.
+#[derive(Clone, Debug)]
+pub struct Glyph {
+    pub ch: char,
+    pub x: f32,
+    /// Advance width; 0 when the engine could not tell.
+    pub w: f32,
+    /// Baseline.
+    pub base: f32,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub mono: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct RawImage {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub data: Vec<u8>,
+    pub mime: &'static str,
+    pub px_w: u32,
+    pub px_h: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RawPage {
+    pub width: f32,
+    pub height: f32,
+    pub glyphs: Vec<Glyph>,
+    pub images: Vec<RawImage>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RawOutline {
+    pub title: String,
+    pub page: Option<usize>,
+    pub children: Vec<RawOutline>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RawDoc {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub language: Option<String>,
+    pub outline: Vec<RawOutline>,
+    pub pages: Vec<RawPage>,
+    pub warnings: Vec<String>,
+}
+
+fn decode_text(bytes: &[u8]) -> String {
+    let s: String = if bytes.starts_with(&[0xfe, 0xff]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.starts_with(&[0xff, 0xfe]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+        String::from_utf8_lossy(&bytes[3..]).into_owned()
+    } else {
+        // PDFDocEncoding matches Latin-1 for everything that matters here.
+        bytes.iter().map(|&b| b as char).collect()
+    };
+    s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn info_string(doc: &PdfDocument, info: &Object, key: &str) -> Option<String> {
+    let v = info.as_dict()?.get(key)?;
+    let v = doc.resolve_object(v).ok()?;
+    let s = decode_text(v.as_string()?);
+    if s.is_empty() { None } else { Some(s) }
+}
+
+fn outline(doc: &PdfDocument, items: &[OutlineItem], depth: usize) -> Vec<RawOutline> {
+    if depth > 16 {
+        return Vec::new();
+    }
+    items
+        .iter()
+        .filter_map(|it| {
+            let title: String = it
+                .title
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .trim()
+                .to_string();
+            let page = match &it.dest {
+                Some(Destination::PageIndex(p)) => Some(*p),
+                Some(Destination::Named(n)) => doc.resolve_named_destination(n).ok().flatten(),
+                None => None,
+            };
+            let children = outline(doc, &it.children, depth + 1);
+            if title.is_empty() && children.is_empty() {
+                None
+            } else {
+                Some(RawOutline {
+                    title,
+                    page,
+                    children,
+                })
+            }
+        })
+        .collect()
+}
+
+fn font_flags(name: &str) -> (bool, bool, bool) {
+    let n = name.to_ascii_lowercase();
+    let bold = ["bold", "black", "heavy", "semibold", "demi"]
+        .iter()
+        .any(|k| n.contains(k));
+    let italic = n.contains("italic") || n.contains("oblique");
+    let mono = ["mono", "courier", "consolas", "menlo", "typewriter"]
+        .iter()
+        .any(|k| n.contains(k));
+    (bold, italic, mono)
+}
+
+struct Xform {
+    bx: f32,
+    by: f32,
+    bw: f32,
+    bh: f32,
+    rot: i32,
+}
+
+impl Xform {
+    fn size(&self) -> (f32, f32) {
+        if self.rot == 90 || self.rot == 270 {
+            (self.bh, self.bw)
+        } else {
+            (self.bw, self.bh)
+        }
+    }
+    /// PDF user space -> display space (top-left origin, y down).
+    fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        let (xr, yr) = (x - self.bx, y - self.by);
+        let (xd, yu) = match self.rot {
+            90 => (yr, self.bw - xr),
+            180 => (self.bw - xr, self.bh - yr),
+            270 => (self.bh - yr, xr),
+            _ => (xr, yr),
+        };
+        (xd, self.size().1 - yu)
+    }
+}
+
+/// Read a PDF into the raw page model.
+pub fn load(bytes: Vec<u8>) -> Result<RawDoc, Error> {
+    // The engine is defensive, but a panic on hostile input must never take
+    // the caller down with it.
+    match std::panic::catch_unwind(move || load_inner(bytes)) {
+        Ok(r) => r,
+        Err(_) => Err(Error::Internal("the PDF engine failed on this file".into())),
+    }
+}
+
+fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
+    if !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
+        return Err(Error::InvalidPdf("missing PDF header".into()));
+    }
+    let doc = PdfDocument::from_bytes(bytes).map_err(|e| Error::InvalidPdf(e.to_string()))?;
+    if doc.is_encrypted() {
+        // An empty user password is the normal case for "protected" PDFs that
+        // open without a prompt. Anything else needs a password we don't have.
+        match doc.authenticate(b"") {
+            Ok(true) => {}
+            _ => return Err(Error::PasswordRequired),
+        }
+        if let Some(p) = doc.permissions() {
+            if !p.copy {
+                return Err(Error::ExtractionNotPermitted);
+            }
+        }
+    }
+    let n = doc
+        .page_count()
+        .map_err(|e| Error::InvalidPdf(e.to_string()))?;
+    if n == 0 {
+        return Err(Error::Empty);
+    }
+
+    let mut out = RawDoc::default();
+    if let Some(Some(info)) = doc
+        .trailer()
+        .as_dict()
+        .map(|t| t.get("Info").and_then(|i| doc.resolve_object(i).ok()))
+    {
+        out.title = info_string(&doc, &info, "Title");
+        out.author = info_string(&doc, &info, "Author");
+        out.subject = info_string(&doc, &info, "Subject");
+    }
+    if let Ok(cat) = doc.catalog() {
+        if let Some(l) = cat
+            .as_dict()
+            .and_then(|c| c.get("Lang"))
+            .and_then(|l| doc.resolve_object(l).ok())
+        {
+            if let Some(s) = l.as_string() {
+                let s = decode_text(s);
+                if !s.is_empty()
+                    && s.len() <= 16
+                    && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                {
+                    out.language = Some(s);
+                }
+            }
+        }
+    }
+    if let Ok(Some(items)) = doc.get_outline() {
+        out.outline = outline(&doc, &items, 0);
+    }
+
+    let mut rotated_dropped = 0usize;
+    let mut failed_pages = 0usize;
+    for pi in 0..n {
+        let rot = doc.get_page_rotation(pi).unwrap_or(0).rem_euclid(360);
+        let (bx, by, bw, bh) = match doc
+            .get_page_visible_box(pi)
+            .or_else(|_| doc.get_page_media_box(pi))
+        {
+            Ok((x0, y0, x1, y1)) => (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()),
+            Err(_) => (0.0, 0.0, 612.0, 792.0),
+        };
+        let (bw, bh) = if bw > 1.0 && bh > 1.0 {
+            (bw, bh)
+        } else {
+            (612.0, 792.0)
+        };
+        let xf = Xform {
+            bx,
+            by,
+            bw,
+            bh,
+            rot,
+        };
+        let (width, height) = xf.size();
+        let mut page = RawPage {
+            width,
+            height,
+            ..Default::default()
+        };
+
+        match doc.extract_chars(pi) {
+            Ok(chars) => {
+                let chars = repair_unknown(&doc, pi, chars);
+                for c in chars {
+                    let rel = (c.rotation_degrees - rot as f32).rem_euclid(360.0);
+                    if rel > 5.0 && rel < 355.0 {
+                        rotated_dropped += 1;
+                        continue;
+                    }
+                    if c.char.is_control() || c.font_size <= 0.0 || !c.font_size.is_finite() {
+                        continue;
+                    }
+                    let (x, base) = xf.point(c.origin_x, c.origin_y);
+                    if !x.is_finite() || !base.is_finite() {
+                        continue;
+                    }
+                    // Glyphs fully outside the visible page are not content.
+                    if x < -c.font_size
+                        || x > width + 1.0
+                        || base < -1.0
+                        || base > height + c.font_size
+                    {
+                        continue;
+                    }
+                    let (nb, ni, nm) = font_flags(&c.font_name);
+                    page.glyphs.push(Glyph {
+                        ch: c.char,
+                        x,
+                        w: if rot == 0 {
+                            c.advance_width.max(0.0)
+                        } else {
+                            0.0
+                        },
+                        base,
+                        size: c.font_size,
+                        bold: nb || (c.font_weight as u16) >= 600,
+                        italic: ni || c.is_italic,
+                        mono: nm || c.is_monospace,
+                    });
+                }
+            }
+            Err(_) => failed_pages += 1,
+        }
+
+        // Browsers and some word processors draw list bullets as small
+        // filled shapes instead of text. Give those lines a real bullet.
+        if let Ok(paths) = doc.extract_paths(pi) {
+            let mut bullets = Vec::new();
+            for p in paths.iter().filter(|p| p.fill_color.is_some()).take(2000) {
+                let (w, h) = (p.bbox.width, p.bbox.height);
+                if !(1.5..=8.0).contains(&w)
+                    || !(1.5..=8.0).contains(&h)
+                    || w / h < 0.6
+                    || w / h > 1.6
+                {
+                    continue;
+                }
+                let (x0, y0) = xf.point(p.bbox.x, p.bbox.y);
+                let (x1, y1) = xf.point(p.bbox.x + w, p.bbox.y + h);
+                let (left, right, cy) = (x0.min(x1), x0.max(x1), (y0 + y1) / 2.0);
+                let on_line =
+                    |g: &&Glyph| cy < g.base - 0.1 * g.size && cy > g.base - 0.75 * g.size;
+                // The text that follows the shape; nothing may precede it
+                // closely (that would be a shape inside a line of text).
+                let Some(first) = page
+                    .glyphs
+                    .iter()
+                    .filter(on_line)
+                    .filter(|g| g.x >= right)
+                    .min_by(|a, b| a.x.total_cmp(&b.x))
+                else {
+                    continue;
+                };
+                if page
+                    .glyphs
+                    .iter()
+                    .filter(on_line)
+                    .any(|g| g.x < left && left - g.x < 2.0 * g.size)
+                {
+                    continue;
+                }
+                let gap = first.x - right;
+                if gap > 0.0 && gap <= 3.0 * first.size && right - left <= 0.8 * first.size {
+                    bullets.push(Glyph {
+                        ch: '\u{2022}',
+                        x: left,
+                        w: if rot == 0 { right - left } else { 0.0 },
+                        base: first.base,
+                        size: first.size,
+                        bold: false,
+                        italic: false,
+                        mono: false,
+                    });
+                }
+            }
+            page.glyphs.extend(bullets);
+        }
+
+        if let Ok(images) = doc.extract_images(pi) {
+            for img in images {
+                let Some(b) = img.bbox() else { continue };
+                let (x0, y0) = xf.point(b.x, b.y);
+                let (x1, y1) = xf.point(b.x + b.width, b.y + b.height);
+                let (x, y, w, h) = (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs());
+                if !(w.is_finite() && h.is_finite()) || w < 1.0 || h < 1.0 {
+                    continue;
+                }
+                let (px_w, px_h) = (img.width(), img.height());
+                if px_w == 0 || px_h == 0 {
+                    continue;
+                }
+                let passthrough = matches!(img.data(), ImageData::Jpeg(_))
+                    && matches!(
+                        img.color_space(),
+                        ColorSpace::DeviceRGB | ColorSpace::DeviceGray
+                    )
+                    && rot == 0;
+                let (data, mime) = match img.data() {
+                    ImageData::Jpeg(d) if passthrough => (d.clone(), "image/jpeg"),
+                    _ => match img.to_png_bytes() {
+                        Ok(d) => (d, "image/png"),
+                        Err(_) => continue,
+                    },
+                };
+                if data.is_empty() {
+                    continue;
+                }
+                page.images.push(RawImage {
+                    x,
+                    y,
+                    w,
+                    h,
+                    data,
+                    mime,
+                    px_w,
+                    px_h,
+                });
+            }
+        }
+        out.pages.push(page);
+    }
+    if rotated_dropped > 0 {
+        out.warnings.push(format!(
+            "{rotated_dropped} rotated characters (watermarks or sideways text) were left out"
+        ));
+    }
+    if failed_pages > 0 {
+        out.warnings.push(format!(
+            "{failed_pages} pages could not be read and were skipped"
+        ));
+    }
+    Ok(out)
+}
+
+/// The engine's per-glyph path reports some mapped characters (ligatures,
+/// typographic hyphens) as U+FFFD although its span path decodes them. Fill
+/// those in from the spans, matching by position.
+fn repair_unknown(doc: &PdfDocument, page: usize, chars: Vec<TextChar>) -> Vec<TextChar> {
+    const UNKNOWN: char = '\u{fffd}';
+    if !chars.iter().any(|c| c.char == UNKNOWN) {
+        return chars;
+    }
+    let Ok(spans) = doc.extract_spans(page) else {
+        return chars;
+    };
+    let mut known: Vec<(char, f32, f32, f32, usize)> = Vec::new();
+    for (si, s) in spans.iter().enumerate() {
+        let n = s.text.chars().count();
+        if s.char_x_offsets.len() != n || s.char_widths.len() != n {
+            continue;
+        }
+        for (k, ch) in s.text.chars().enumerate() {
+            if ch != UNKNOWN {
+                known.push((ch, s.char_x_offsets[k], s.bbox.y, s.char_widths[k], si));
+            }
+        }
+    }
+    let mut out: Vec<TextChar> = Vec::with_capacity(chars.len());
+    let mut prev_repaired = false;
+    for c in &chars {
+        if c.char != UNKNOWN {
+            prev_repaired = false;
+            out.push(c.clone());
+            continue;
+        }
+        // The glyph that starts here, plus the rest of a ligature: spans
+        // split a ligature's width evenly between its letters.
+        let Some(first) = known
+            .iter()
+            .position(|k| (k.2 - c.origin_y).abs() < 1.0 && (k.1 - c.origin_x).abs() < 0.3)
+        else {
+            // The second half of a glyph that was reported twice.
+            if !prev_repaired {
+                out.push(c.clone());
+            }
+            continue;
+        };
+        let w = known[first].3;
+        let mut last = first;
+        while last + 1 < known.len()
+            && known[last + 1].4 == known[first].4
+            && (known[last + 1].3 - w).abs() < 0.01
+            && w * (last + 2 - first) as f32 <= c.advance_width + 0.1
+        {
+            last += 1;
+        }
+        for (n, k) in known[first..=last].iter().enumerate() {
+            let mut g = c.clone();
+            g.char = k.0;
+            g.origin_x = c.origin_x + w * n as f32;
+            g.advance_width = w;
+            out.push(g);
+        }
+        prev_repaired = true;
+    }
+    out
+}

@@ -1,0 +1,96 @@
+//! Format-independent document model. Inputs produce it, outputs consume it.
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inline {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub mono: bool,
+    pub sup: bool,
+    pub sub: bool,
+}
+
+impl Inline {
+    pub fn plain(text: impl Into<String>) -> Inline {
+        Inline {
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+    pub fn same_style(&self, o: &Inline) -> bool {
+        self.bold == o.bold
+            && self.italic == o.italic
+            && self.mono == o.mono
+            && self.sup == o.sup
+            && self.sub == o.sub
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+        id: String,
+    },
+    Paragraph {
+        inlines: Vec<Inline>,
+        centered: bool,
+        id: Option<String>,
+    },
+    List {
+        ordered: bool,
+        start: u32,
+        items: Vec<Vec<Inline>>,
+    },
+    Code(String),
+    Image {
+        asset: usize,
+    },
+}
+
+impl Block {
+    /// Plain text of the block; list items and code lines separated by newlines.
+    pub fn text(&self) -> String {
+        fn t(i: &[Inline]) -> String {
+            i.iter().map(|x| x.text.as_str()).collect()
+        }
+        match self {
+            Block::Heading { inlines, .. } | Block::Paragraph { inlines, .. } => t(inlines),
+            Block::List { items, .. } => items.iter().map(|i| t(i)).collect::<Vec<_>>().join("\n"),
+            Block::Code(c) => c.clone(),
+            Block::Image { .. } => String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub data: Vec<u8>,
+    /// `image/jpeg` or `image/png`.
+    pub mime: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TocEntry {
+    pub title: String,
+    /// Id of the block this entry points at.
+    pub target: String,
+    pub children: Vec<TocEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    pub title: String,
+    pub authors: Vec<String>,
+    /// BCP 47 tag, e.g. `en` or `de-DE`.
+    pub language: String,
+    pub description: Option<String>,
+    pub blocks: Vec<Block>,
+    pub assets: Vec<Asset>,
+    pub toc: Vec<TocEntry>,
+    /// Asset used as cover, if any.
+    pub cover: Option<usize>,
+}
