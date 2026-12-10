@@ -94,3 +94,15 @@ texts, licences or third-party rights. Newest first.
 - **Rule:** ProdHaftG (document known limitations); EU AI Act Art. 50.
 - **Decision:** the checks are fixed rules over the converted text (counts
   and thresholds); no machine-learning model, nothing leaves the device.
+
+## 2026-12-10 · Release preparation
+- **Change:** `CHANGELOG.md`, `SECURITY.md`, `RELEASE.md`; each release now
+  carries a component list (`sbom.cdx.json`, CycloneDX) next to the
+  third-party notices and checksums.
+- **Rule:** Cyber Resilience Act (dependency list, security contact);
+  ProdHaftG; § 5 DDG.
+- **Decision:** security reports go through GitHub's private vulnerability
+  reporting, so no personal address is published. The release workflow
+  refuses to build while the publisher details (legal notice) are empty.
+  Licence, publisher details, trademark check and code signing remain the
+  owner's decisions and are listed in `RELEASE.md`.

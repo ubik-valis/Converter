@@ -13,7 +13,7 @@ Offline · macOS, Windows, Linux · written in Rust
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-17666c)
 ![Status](https://img.shields.io/badge/status-pre--release-b4541a)
 
-<img src="docs/images/app.png" width="720" alt="The Converter window with four files: one converted, one in progress, one converted with a note, and one refused because it is password-protected.">
+<img src="docs/images/app.png" width="720" alt="The Converter window after a folder was dropped: three of five books converted, one fine, one marked to check, one marked as probably not usable because it is a scan.">
 
 </div>
 
@@ -278,6 +278,9 @@ tests/            test suites and the PDF generator they use
 |---|---|
 | `PLAN.md` | Research and road map |
 | `COMPLIANCE.md` | Legal and privacy decisions |
+| `CHANGELOG.md` | What each version contains |
+| `RELEASE.md` | Checklist and steps for a release |
+| `SECURITY.md` | How to report a security problem |
 | `ASSETS.md` | Artwork and where it comes from |
 | `THIRD-PARTY-NOTICES.txt` | Every open-source component and its licence |
 
@@ -292,3 +295,6 @@ Pre-release. Still open before a first public version:
 - [ ] Publisher details filled in (`app/ui/publisher.js`, `site/impressum.html`,
       `site/privacy.html`)
 - [ ] Code signing for macOS and Windows
+
+`RELEASE.md` has the full checklist, `CHANGELOG.md` what each version
+contains, and `SECURITY.md` how to report a security problem.
