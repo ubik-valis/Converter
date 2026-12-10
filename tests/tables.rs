@@ -70,7 +70,9 @@ fn a_drawn_grid_becomes_a_table_with_a_heading_row() {
     assert_eq!(cells, strings(PLANETS));
     let book = epubcheck::validate(&c.epub).spine_xhtml();
     assert!(
-        book.contains("<thead>\n<tr><th><b>Planet</b></th><th><b>Moons</b></th>"),
+        book.contains(
+            "<thead>\n<tr><th scope=\"col\"><b>Planet</b></th><th scope=\"col\"><b>Moons</b></th>"
+        ),
         "{book}"
     );
     assert!(book.contains("<tr><td>Earth</td><td>1</td><td>24 hours</td></tr>"));

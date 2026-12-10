@@ -59,7 +59,8 @@ pub(crate) fn table_html(header: bool, rows: &[Vec<Vec<Inline>>], attrs: &str) -
         }
         o.push_str("<tr>");
         for c in row {
-            let _ = write!(o, "<{cell}>{}</{cell}>", inlines(c));
+            let scope = if cell == "th" { " scope=\"col\"" } else { "" };
+            let _ = write!(o, "<{cell}{scope}>{}</{cell}>", inlines(c));
         }
         o.push_str("</tr>\n");
         if header && n == 0 {
@@ -89,8 +90,9 @@ code { font-family: monospace; }
 sup, sub { font-size: 0.7em; line-height: 0; }
 div.figure { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 img { max-width: 100%; height: auto; }
-table { border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
-th, td { border: 1px solid #888; padding: 0.25em 0.45em; text-align: left; vertical-align: top; }
+table { border-collapse: collapse; table-layout: auto; width: 100%; margin: 1em 0; font-size: 0.9em; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+th, td { border: 0.06em solid currentColor; padding: 0.25em 0.45em; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 ";
 
 fn contents_word(lang: &str) -> &'static str {
