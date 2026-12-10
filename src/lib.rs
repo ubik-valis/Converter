@@ -9,6 +9,7 @@ pub mod epub;
 pub mod error;
 pub mod ir;
 pub mod layout;
+pub mod ocr;
 pub mod pdf;
 pub mod quality;
 mod zip;
@@ -29,6 +30,8 @@ pub struct Options {
     /// Timestamp written into the EPUB (`YYYY-MM-DDThh:mm:ssZ`). Defaults to
     /// now; set it for byte-identical output across runs.
     pub modified: Option<String>,
+    /// Leave scanned pages as pictures instead of reading their text.
+    pub no_text_recognition: bool,
 }
 
 /// Result of a conversion.
@@ -49,13 +52,46 @@ pub fn pdf_to_document(
     bytes: Vec<u8>,
     opts: &Options,
 ) -> Result<(ir::Document, Vec<quality::Issue>), Error> {
-    let raw = pdf::load(bytes)?;
+    let recognizer = if opts.no_text_recognition {
+        None
+    } else {
+        ocr::system()
+    };
+    pdf_to_document_with(bytes, opts, recognizer.as_deref())
+}
+
+/// Like [`pdf_to_document`], reading scanned pages with the given
+/// recogniser (or not at all).
+pub fn pdf_to_document_with(
+    bytes: Vec<u8>,
+    opts: &Options,
+    recognizer: Option<&dyn ocr::Recognizer>,
+) -> Result<(ir::Document, Vec<quality::Issue>), Error> {
+    let mut raw = pdf::load(bytes)?;
+    if let Some(rec) = recognizer {
+        ocr::apply(&mut raw, rec);
+    }
     Ok(layout::analyze(raw, opts))
 }
 
 /// Convert a PDF into an EPUB.
 pub fn convert_pdf(bytes: Vec<u8>, opts: &Options) -> Result<Conversion, Error> {
-    let (document, issues) = pdf_to_document(bytes, opts)?;
+    let recognizer = if opts.no_text_recognition {
+        None
+    } else {
+        ocr::system()
+    };
+    convert_pdf_with(bytes, opts, recognizer.as_deref())
+}
+
+/// Like [`convert_pdf`], reading scanned pages with the given recogniser
+/// (or not at all).
+pub fn convert_pdf_with(
+    bytes: Vec<u8>,
+    opts: &Options,
+    recognizer: Option<&dyn ocr::Recognizer>,
+) -> Result<Conversion, Error> {
+    let (document, issues) = pdf_to_document_with(bytes, opts, recognizer)?;
     let warnings = issues.iter().map(|i| i.message.clone()).collect();
     let quality = quality::quality(&issues);
     let modified = opts.modified.clone().unwrap_or_else(epub::now_utc);

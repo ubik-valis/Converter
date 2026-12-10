@@ -20,6 +20,8 @@ First public version.
   the PDF's own structure when it covers the text.
 - Pictures in place; page backgrounds and repeated ornaments dropped; a
   full-page first picture becomes the cover.
+- Scanned pages are read by the operating system's text recognition on
+  macOS, on the device.
 - Every major writing system, including right-to-left scripts; about 60
   languages are recognised.
 
@@ -35,8 +37,8 @@ First public version.
 - `converter book.pdf` and `converter folder/`.
 
 ### Known limitations
-- No text recognition for scans; formulas and line drawings are not
-  reconstructed. The full list is in the README under "What it does not do
+- No text recognition for scans on Windows and Linux; formulas and line
+  drawings are not reconstructed. The full list is in the README under "What it does not do
   yet".
 - The installers are not code-signed yet: macOS and Windows warn on first
   start.

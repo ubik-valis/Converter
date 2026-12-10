@@ -96,6 +96,8 @@ pub struct RawDoc {
     /// Blocks of a tagged PDF, in logical order; empty when the PDF is not
     /// tagged or its tags cover too little of the text to be trusted.
     pub tags: Vec<Role>,
+    /// Pages whose text was read off a picture by text recognition.
+    pub recognized_pages: usize,
 }
 
 /// The structure tree of a tagged PDF, flattened to what layout needs.

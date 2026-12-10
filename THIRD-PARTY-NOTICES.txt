@@ -1136,6 +1136,10 @@ objc2-user-notifications 0.3.2
     Licence: Zlib OR Apache-2.0 OR MIT
     Source:  https://github.com/madsmtm/objc2
     Texts:   see the source repository
+objc2-vision 0.3.2
+    Licence: Zlib OR Apache-2.0 OR MIT
+    Source:  https://github.com/madsmtm/objc2
+    Texts:   see the source repository
 objc2-web-kit 0.3.2
     Licence: Zlib OR Apache-2.0 OR MIT
     Source:  https://github.com/madsmtm/objc2

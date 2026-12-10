@@ -59,6 +59,7 @@ It works out what the page *means*, not just where the letters sit.
 | **Formatting** | Bold, italic and monospaced text survive. |
 | **Pictures** | Images stay where they belong. Page backgrounds and logos repeated on every page are dropped; a full-page first image becomes the cover. |
 | **Languages** | Every major writing system: Latin with all its accents, Cyrillic, Greek, Armenian, Georgian, Arabic, Hebrew, Persian and Urdu (right to left, put back into reading order), the scripts of India, Thai, Lao, Khmer, Burmese, Tibetan, Amharic, Korean, Japanese and Chinese. About 60 languages are recognised, so the reader hyphenates and reads aloud correctly. |
+| **Scanned books** | On a Mac, pages that are only pictures of text are read by the system's own text recognition, on your computer, and then converted like any other page. The book is marked so you know its text was machine-read. |
 | **Whole folders** | Drop a folder and every PDF in it and its subfolders is converted. The e-books go into a new folder beside it, laid out the same way. Your PDFs are only read, never changed or moved. |
 | **Honest output** | Every book gets a verdict: good, worth checking, or probably unusable, with the reasons in plain words. Converter notices scans, undecodable or garbled text, words run together or broken into letters, lines that never became paragraphs, missing text, long books without headings, formulas, and pages with drawings it could not carry over. |
 
@@ -153,6 +154,7 @@ text in many physical forms, so the expected result is always known exactly.
 | **Demanding books** | A picture book of 120 plates with captions, pictures in two columns, a report of 24 tables in three line styles, a table broken by the page at every possible row, and a science textbook with numbered sections, formulas, figures, tables, lists, running heads and references. |
 | **Problem detection** | Each kind of trouble is produced on purpose and must be reported, and clean books must come out without a single remark. |
 | **Folders** | Nested folders, hidden files, links, name clashes; the originals must be byte-for-byte untouched afterwards. |
+| **Scanned pages** | A picture of a printed page must come back as its heading and paragraphs through the system's text recognition (macOS); with a stand-in recogniser the same is checked on every system, along with photographs that must stay pictures. |
 | **Real software** | Pages printed to PDF by a Chromium browser in four layouts, with tables, footnotes, and eight languages in their real fonts (Arabic and Hebrew included). |
 
 Every EPUB produced in the tests goes through an independent structural
@@ -170,7 +172,10 @@ cargo test --workspace --no-fail-fast
   rows left alone on a page come out as plain lines. A table without lines
   that shares a page with a second text column is missed.
 - **Formulas** are not reconstructed; their text comes out as ordinary lines.
-- **Scans** without a text layer are kept as pictures; there is no OCR.
+- **Scans** are read on macOS only, with the system's own text recognition.
+  On Windows and Linux they are still kept as pictures. Recognised text has
+  no bold or italic, can contain misread words, and pictures on a scanned
+  page are dropped. Crooked or two-page scans are not straightened or split.
 - **Right-to-left** text follows a simplified version of the Unicode rules:
   numbers and Latin words inside Arabic or Hebrew are handled, deeper
   nesting is not.
@@ -227,7 +232,9 @@ What would make the biggest difference, roughly in order:
 - [x] **Right-to-left scripts and 60 languages**
 - [ ] **Accessibility** — alternative text prompts, page markers and the
       accessibility metadata that EPUB Accessibility 1.1 asks for
-- [ ] **Scanned books** — optional on-device text recognition
+- [x] **Scanned books on macOS** — read with the system's text recognition,
+      on the device
+- [ ] **Scanned books on Windows and Linux**
 - [ ] **Formulas** — keep them crisp as images first, real maths markup later
 - [ ] **More inputs** — DOCX, HTML, Markdown and plain text into the same
       pipeline
@@ -290,8 +297,7 @@ Pre-release. Still open before a first public version:
 
 - [x] Name chosen ("Converter")
 - [ ] Name and icon checked for trademark conflicts
-- [ ] Licence chosen and `LICENSE` file added — until then, all rights are
-      reserved
+- [x] Licence chosen: MIT (`LICENSE`)
 - [ ] Publisher details filled in (`app/ui/publisher.js`, `site/impressum.html`,
       `site/privacy.html`)
 - [ ] Code signing for macOS and Windows

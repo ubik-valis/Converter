@@ -4,8 +4,8 @@
 
 These are the owner's decisions; nothing here can be settled by a script.
 
-- [ ] **Licence.** Choose one and add `LICENSE`. Until then all rights are
-      reserved and nobody else may legally use or share the code.
+- [x] **Licence.** MIT (`LICENSE`). The copyright line names the GitHub
+      account; change it to a legal name if you prefer.
 - [ ] **Publisher details** in `app/ui/publisher.js`, `site/impressum.html`
       and `site/privacy.html` (legal notice under § 5 DDG, privacy policy).
       The release workflow refuses to build while they are empty.

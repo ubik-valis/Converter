@@ -7,6 +7,7 @@ Every piece of artwork, font, sound or other creative asset in this repository.
 | App icon (open book on a rounded square) | `app/icons/*`, `site/icon.png` | Original work for this project, drawn by `app/icons/make_icon.py` | Same as the project | 2026-12-10 |
 | Interface icons (folder, info, shield, page, cross) | inline SVG in `app/ui/index.html`, `site/index.html` | Original work for this project | Same as the project | 2026-12-10 |
 | README pictures (app window, review screen, sample page before and after, sample table) | `docs/images/*` | Made for this project: the interface rendered with sample file names, and an original sample text printed to PDF and converted with this tool | Same as the project | 2026-12-10 |
+| Scanned-page test picture | `tests/fixtures/scanned-page.png` | Made for this project: an original text rendered in a system font and saved as a picture | Same as the project | 2026-12-10 |
 
 Notes
 

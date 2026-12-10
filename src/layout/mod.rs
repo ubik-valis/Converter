@@ -1242,10 +1242,21 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     if text_chars < 20 * n_pages && full_page_images * 2 >= n_pages {
         warnings.push(Issue::poor(
             "scan",
-            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images.",
+            "This PDF looks like a scan without a text layer, and no text could be read from it, so the pages are kept as images.",
         ));
     } else if text_chars == 0 {
         warnings.push(Issue::poor("no-text", "No text was found in this PDF."));
+    }
+    if raw.recognized_pages > 0 {
+        let n = raw.recognized_pages;
+        warnings.push(Issue::check(
+            "recognized",
+            format!(
+                "{} scanned page{} read by automatic text recognition on this computer. Expect some misread words; pictures on those pages are not kept.",
+                n,
+                if n == 1 { " was" } else { "s were" }
+            ),
+        ));
     }
     if bad > 0 {
         if bad * 3 > total_chars {

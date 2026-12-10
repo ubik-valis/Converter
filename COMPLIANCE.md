@@ -106,3 +106,20 @@ texts, licences or third-party rights. Newest first.
   refuses to build while the publisher details (legal notice) are empty.
   Licence, publisher details, trademark check and code signing remain the
   owner's decisions and are listed in `RELEASE.md`.
+
+## 2026-12-10 · Licence
+- **Decision (owner, 2026-12-10):** the project is released under the MIT
+  licence.
+
+## 2026-12-10 · Text recognition for scanned pages (AI feature)
+- **Change:** pages that are pictures of text are read by the operating
+  system's text recognition (Apple Vision, macOS only) and then converted.
+- **Rule:** EU AI Act Art. 50 (transparency); DSGVO, local-first; CLAUDE.md
+  stop-and-ask for AI features. Approved by the owner on 2026-12-10
+  ("On-device AI").
+- **Decision:** recognition runs on the device through a system framework.
+  No model is bundled or downloaded, no third-party SDK is added, nothing
+  leaves the computer, no new permission is needed. It recognises printed
+  text only; it generates no content. Every book with machine-read pages
+  carries a note saying so, and the About window explains it. It can be
+  switched off on the command line (`--no-text-recognition`).
