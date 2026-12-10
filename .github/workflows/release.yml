@@ -26,6 +26,14 @@ jobs:
           conf=$(python3 -c "import json; print(json.load(open('app/tauri.conf.json'))['version'])")
           echo "tag=$tag core=$core app=$app conf=$conf"
           test "$tag" = "$core" && test "$tag" = "$app" && test "$tag" = "$conf"
+      - name: The changelog has an entry for this version
+        run: grep -q "^## ${GITHUB_REF_NAME#v} " CHANGELOG.md
+      - name: Publisher details are filled in
+        run: |
+          # A public release needs a legal notice (Impressum) in the app and
+          # on the website.
+          ! grep -q 'name: ""' app/ui/publisher.js
+          ! grep -rq "TODO-PUBLISHER" site/
 
   build:
     name: Build (${{ matrix.name }})
@@ -75,7 +83,11 @@ jobs:
           tauriScript: cargo tauri
           args: --target ${{ matrix.target }}
           tagName: ${{ github.ref_name }}
-          releaseName: ${{ github.ref_name }}
+          releaseName: Converter ${{ github.ref_name }}
+          releaseBody: |
+            See CHANGELOG.md for what is in this version and README.md for what Converter does not do yet.
+
+            Pick the installer for your system; `SHA256SUMS.txt` lets you check the download, and `sbom.cdx.json` lists every open-source component.
           releaseDraft: true
           prerelease: false
 
@@ -107,12 +119,16 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     steps:
-      - name: Add SHA-256 checksums to the release
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the component list and SHA-256 checksums to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir assets && cd assets
           gh release download "${{ github.ref_name }}"
+          (cd .. && python3 scripts/sbom.py) > sbom.cdx.json
+          cp ../THIRD-PARTY-NOTICES.txt .
           sha256sum * > SHA256SUMS.txt
-          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --clobber
+          gh release upload "${{ github.ref_name }}" sbom.cdx.json THIRD-PARTY-NOTICES.txt SHA256SUMS.txt --clobber
