@@ -21,7 +21,9 @@ First public version.
 - Pictures in place; page backgrounds and repeated ornaments dropped; a
   full-page first picture becomes the cover.
 - Scanned pages are read by text recognition that ships inside the app
-  (PP-OCRv6) and runs on the device. A layout model (PP-DocLayoutV4) keeps
+  (PP-OCRv6, with PP-OCRv5 readers for Cyrillic, Greek, Arabic, Korean,
+  Devanagari and Thai) and runs on the device. Crooked pages are
+  straightened first. A layout model (PP-DocLayoutV4) keeps
   pictures, formulas and tables of a scanned page as pictures and leaves
   out running heads and page numbers. On macOS the system's recognition is
   used as well. Pages the recognition is unsure about are flagged or left
@@ -41,8 +43,9 @@ First public version.
 - `converter book.pdf` and `converter folder/`.
 
 ### Known limitations
-- Scans in Cyrillic, Greek and Thai are read poorly, and other non-Latin
-  scripts (except Chinese and Japanese) not at all, on Windows and Linux.
+- Scans in scripts without a reader (Hebrew, Armenian, Georgian, Tamil and
+  others) stay pictures on Windows and Linux; worn Arabic scans are read
+  poorly.
   Tables and formulas on scanned pages are kept as pictures. Formulas and
   line drawings in ordinary PDFs are not reconstructed.
   yet".

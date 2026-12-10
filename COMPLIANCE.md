@@ -158,3 +158,10 @@ texts, licences or third-party rights. Newest first.
   step is untested until the first release run. The privacy policy should
   mention on-device text recognition when the legal texts are written
   (owner's decision).
+- **Correction, later the same day:** the first measurements of the script
+  readers (15 to 30 % of letters wrong, Korean, Arabic and Hindi unusable)
+  were wrong. On the Mac the runtime wrapper had silently chosen Apple's
+  neural accelerator, which computes with less precision; Linux and Windows
+  were never affected. The models are now pinned to the processor on every
+  system, all six script readers are shipped, and the documented figures
+  are the re-measured ones.

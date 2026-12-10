@@ -83,6 +83,7 @@ impl Recognizer for Vision {
                     bottom,
                     words,
                     sure,
+                    base: None,
                 });
             }
             Ok(Page::of(lines))

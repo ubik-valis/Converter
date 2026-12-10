@@ -1,7 +1,7 @@
 Converter ships these third-party files in this folder.
 
 PP-OCRv6_small_det, PP-OCRv6_small_rec, PP-DocLayoutV4,
-cyrillic_PP-OCRv5_mobile_rec, th_PP-OCRv5_mobile_rec, el_PP-OCRv5_mobile_rec
+cyrillic_, el_, arabic_, korean_, devanagari_ and th_PP-OCRv5_mobile_rec
   Copyright (c) PaddlePaddle Authors. Licensed under the Apache License,
   Version 2.0. Source: https://huggingface.co/PaddlePaddle and
   https://github.com/PaddlePaddle/PaddleOCR. The files are unmodified.

@@ -54,7 +54,7 @@ it by hand.
 
 ## Text-recognition models and their runtime
 
-The installers carry `app/models` (about 190 MB of models plus the runtime
+The installers carry `app/models` (about 220 MB of models plus the runtime
 library). The release workflow
 
 1. fetches the models with `scripts/fetch_models.py` (pinned revisions,

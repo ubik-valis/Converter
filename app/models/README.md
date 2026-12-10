@@ -7,7 +7,7 @@ This folder is shipped inside the app. Its contents are not kept in git.
 | `text-lines` | Finds the lines of text on a page | PP-OCRv6_small_det (PaddlePaddle) | Apache-2.0 |
 | `text` | Reads a line: Latin-script languages, Chinese, Japanese | PP-OCRv6_small_rec (PaddlePaddle) | Apache-2.0 |
 | `layout` | Tells text from pictures, formulas, tables, running heads | PP-DocLayoutV4 (PaddlePaddle) | Apache-2.0 |
-| `cyrillic_…`, `th_…`, `el_…` | Readers for Cyrillic, Thai and Greek | PP-OCRv5 mobile (PaddlePaddle) | Apache-2.0 |
+| `cyrillic_…`, `el_…`, `arabic_…`, `korean_…`, `devanagari_…`, `th_…` | Readers for Cyrillic, Greek, Arabic, Korean, Devanagari and Thai | PP-OCRv5 mobile (PaddlePaddle) | Apache-2.0 |
 | `libonnxruntime.*` / `onnxruntime.dll` | Runs the models | ONNX Runtime (Microsoft), built without usage reporting | MIT |
 
 Fill it with:

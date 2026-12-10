@@ -20,8 +20,11 @@ const LINE_HEIGHT: u32 = 48;
 const MAX_LINE_WIDTH: u32 = 3200;
 
 /// Readers for writing systems the main model does not know.
-const SCRIPTS: [&str; 3] = [
+const SCRIPTS: [&str; 6] = [
     "cyrillic_PP-OCRv5_mobile_rec",
+    "arabic_PP-OCRv5_mobile_rec",
+    "korean_PP-OCRv5_mobile_rec",
+    "devanagari_PP-OCRv5_mobile_rec",
     "th_PP-OCRv5_mobile_rec",
     GREEK,
 ];
@@ -111,6 +114,12 @@ fn session(path: &Path) -> Result<Session, String> {
         .map(|n| n.get().min(4))
         .unwrap_or(2);
     Session::builder()
+        .map_err(|e| e.to_string())?
+        // The wrapper would otherwise pick a neural accelerator where
+        // there is one. Those compute with less precision, and the small
+        // readers get much worse on them; results would also differ from
+        // machine to machine.
+        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
         .map_err(|e| e.to_string())?
         .with_intra_threads(threads)
         .map_err(|e| e.to_string())?
@@ -210,7 +219,9 @@ fn tensor(img: &RgbImage, w: u32, h: u32, mean: [f32; 3], std: [f32; 3]) -> Arra
 }
 
 impl Models {
-    fn find_lines(&self, img: &RgbImage) -> Result<Vec<Found>, String> {
+    /// The lines of text on the page, and how much they lean: the rise of
+    /// a line over its run, to the right (0 on a straight page).
+    fn find_lines(&self, img: &RgbImage) -> Result<(Vec<Found>, f32), String> {
         let (w, h) = img.dimensions();
         let scale = (DETECT_SIDE as f32 / w.max(h) as f32).min(1.0);
         let round = |v: u32| (((v as f32 * scale / 32.0).round() as u32).max(1)) * 32;
@@ -237,6 +248,7 @@ impl Models {
         // Every connected patch of "text here" is one line.
         let mut seen = vec![false; sw * sh];
         let mut found = Vec::new();
+        let mut leans: Vec<(f32, f32)> = Vec::new();
         let mut stack = Vec::new();
         for start in 0..sw * sh {
             if seen[start] || map[start] <= 0.2 {
@@ -246,8 +258,14 @@ impl Models {
             stack.push(start);
             let (mut x0, mut y0, mut x1, mut y1) = (sw, sh, 0usize, 0usize);
             let (mut sum, mut n) = (0.0f32, 0usize);
+            // For the line through the patch.
+            let (mut sx, mut sy, mut sxy, mut sxx) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
             while let Some(i) = stack.pop() {
                 let (x, y) = (i % sw, i / sw);
+                sx += x as f64;
+                sy += y as f64;
+                sxy += (x * y) as f64;
+                sxx += (x * x) as f64;
                 x0 = x0.min(x);
                 x1 = x1.max(x);
                 y0 = y0.min(y);
@@ -270,9 +288,17 @@ impl Models {
             if bw < 3.0 || bh < 3.0 || sum / (n as f32) < 0.45 {
                 continue;
             }
+            let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
+            if bw >= 10.0 * bh {
+                let nn = n as f64;
+                let spread = nn * sxx - sx * sx;
+                if spread > 0.0 {
+                    let lean = ((nn * sxy - sx * sy) / spread) as f32 * fy / fx;
+                    leans.push((lean, bw));
+                }
+            }
             // The patch is the shrunken core of the line; grow it back.
             let grow = bw * bh * 1.4 / (2.0 * (bw + bh));
-            let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
             let px0 = ((x0 as f32 - grow) * fx).floor().max(0.0) as u32;
             let py0 = ((y0 as f32 - grow) * fy).floor().max(0.0) as u32;
             let px1 = (((x1 + 1) as f32 + grow) * fx).ceil().min(w as f32) as u32;
@@ -287,7 +313,22 @@ impl Models {
             }
         }
         found.sort_by(|a, b| (a.y0, a.x0).cmp(&(b.y0, b.x0)));
-        Ok(found)
+        // The lean of the page is that of its typical long line.
+        leans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lean = if leans.len() >= 3 {
+            let half: f32 = leans.iter().map(|l| l.1).sum::<f32>() / 2.0;
+            let mut run = 0.0;
+            leans
+                .iter()
+                .find(|l| {
+                    run += l.1;
+                    run >= half
+                })
+                .map_or(0.0, |l| l.0)
+        } else {
+            0.0
+        };
+        Ok((found, lean))
     }
 
     /// The parts of the page that are not running text (PP-DocLayoutV4).
@@ -514,9 +555,48 @@ impl Models {
     }
 }
 
-/// Where the ink of a line starts and ends, top to bottom, as fractions of
-/// the crop. The box round a line has air above and below.
-fn ink(gray: &GrayImage) -> (f32, f32) {
+/// The picture turned about its middle so that lines leaning by `angle`
+/// (radians, positive when they sink to the right) lie level.
+fn turn(img: &RgbImage, angle: f32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    // What shows at the corners afterwards is paper.
+    let paper = {
+        let mut c = [0u32; 3];
+        for (x, y) in [(2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3)] {
+            let p = img.get_pixel(x, y).0;
+            for k in 0..3 {
+                c[k] += p[k] as u32;
+            }
+        }
+        image::Rgb([(c[0] / 4) as u8, (c[1] / 4) as u8, (c[2] / 4) as u8])
+    };
+    let (sin, cos) = angle.sin_cos();
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    RgbImage::from_fn(w, h, |x, y| {
+        let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+        let (sx, sy) = (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+        if sx < 0.0 || sy < 0.0 || sx >= (w - 1) as f32 || sy >= (h - 1) as f32 {
+            return paper;
+        }
+        let (x0, y0) = (sx as u32, sy as u32);
+        let (ax, ay) = (sx - x0 as f32, sy - y0 as f32);
+        let mut out = [0u8; 3];
+        for (k, o) in out.iter_mut().enumerate() {
+            let at = |x: u32, y: u32| img.get_pixel(x, y).0[k] as f32;
+            let v = at(x0, y0) * (1.0 - ax) * (1.0 - ay)
+                + at(x0 + 1, y0) * ax * (1.0 - ay)
+                + at(x0, y0 + 1) * (1.0 - ax) * ay
+                + at(x0 + 1, y0 + 1) * ax * ay;
+            *o = v.round() as u8;
+        }
+        image::Rgb(out)
+    })
+}
+
+/// Where the ink of a line starts and ends, top to bottom, and where its
+/// letters stand, all as fractions of the crop. The box round a line has
+/// air above and below.
+fn ink(gray: &GrayImage) -> (f32, f32, f32) {
     let (w, h) = gray.dimensions();
     let (mut lo, mut hi) = (255u8, 0u8);
     for p in gray.pixels() {
@@ -524,27 +604,41 @@ fn ink(gray: &GrayImage) -> (f32, f32) {
         hi = hi.max(p.0[0]);
     }
     if hi - lo < 40 || h < 4 {
-        return (0.0, 1.0);
+        return (0.0, 1.0, 1.0);
     }
     let mid = lo as u32 + (hi - lo) as u32 / 2;
     let dark = gray.pixels().filter(|p| (p.0[0] as u32) < mid).count();
     // Ink is whichever there is less of.
     let ink_is_dark = dark * 2 < (w * h) as usize;
     let need = ((w as f32 * 0.02) as usize).max(2);
-    let rows: Vec<bool> = (0..h)
+    let rows: Vec<usize> = (0..h)
         .map(|y| {
             (0..w)
                 .filter(|&x| ((gray.get_pixel(x, y).0[0] as u32) < mid) == ink_is_dark)
                 .count()
-                >= need
         })
         .collect();
-    let first = rows.iter().position(|&r| r).unwrap_or(0);
-    let last = rows.iter().rposition(|&r| r).unwrap_or(h as usize - 1);
+    let first = rows.iter().position(|&r| r >= need).unwrap_or(0);
+    let last = rows
+        .iter()
+        .rposition(|&r| r >= need)
+        .unwrap_or(h as usize - 1);
     if last <= first {
-        return (0.0, 1.0);
+        return (0.0, 1.0, 1.0);
     }
-    (first as f32 / h as f32, (last + 1) as f32 / h as f32)
+    // The body of the letters is where most of the ink is; tails below it
+    // are thin.
+    let most = rows[first..=last].iter().copied().max().unwrap_or(0);
+    let body = rows[first..=last]
+        .iter()
+        .rposition(|&r| r * 5 >= most * 2)
+        .map(|i| first + i)
+        .unwrap_or(last);
+    (
+        first as f32 / h as f32,
+        (last + 1) as f32 / h as f32,
+        (body + 1) as f32 / h as f32,
+    )
 }
 
 impl Recognizer for Models {
@@ -556,8 +650,19 @@ impl Recognizer for Models {
         if w < 32 || h < 32 {
             return Ok(Page::default());
         }
+        // A page that lies a little crooked on the scanner is turned
+        // straight first: otherwise the box round each line also catches
+        // its neighbours, and lines no longer sit evenly below each other.
+        let (mut found, lean) = self.find_lines(&img)?;
+        let degrees = lean.atan().to_degrees();
+        let img = if (0.15..=4.0).contains(&degrees.abs()) {
+            let straight = turn(&img, lean.atan());
+            found = self.find_lines(&straight)?.0;
+            straight
+        } else {
+            img
+        };
         let (mut regions, text) = self.regions(&img)?;
-        let mut found = self.find_lines(&img)?;
 
         // A few words right beside a picture that the layout does not
         // call text are its labels: the names of the axes, a legend. They
@@ -692,10 +797,11 @@ impl Recognizer for Models {
             }
             let crop = imageops::crop_imm(&img, f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0).to_image();
             let gray = image::DynamicImage::ImageRgb8(crop).to_luma8();
-            let (a, b) = ink(&gray);
+            let (a, b, stands) = ink(&gray);
             let (bw, bh) = ((f.x1 - f.x0) as f32, (f.y1 - f.y0) as f32);
             let top = (f.y0 as f32 + a * bh) / h as f32;
             let bottom = (f.y0 as f32 + b * bh) / h as f32;
+            let base = (f.y0 as f32 + stands * bh) / h as f32;
 
             // Split into words; a character sits where the reader saw it.
             let step = if r.chars.len() > 1 {
@@ -727,7 +833,8 @@ impl Recognizer for Models {
             let words: Vec<Word> = words
                 .into_iter()
                 .map(|(text, a, b)| Word {
-                    text,
+                    // The readers report letters from left to right.
+                    text: super::reading_order(&text),
                     x0: (f.x0 as f32 + ((a - step / 2.0).max(0.0)) * bw) / w as f32,
                     x1: (f.x0 as f32 + ((b + step / 2.0).min(1.0)) * bw) / w as f32,
                 })
@@ -738,6 +845,7 @@ impl Recognizer for Models {
                     bottom,
                     words,
                     sure: r.sure,
+                    base: Some(base),
                 });
             }
         }

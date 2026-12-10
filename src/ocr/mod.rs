@@ -15,6 +15,7 @@ mod macos;
 pub mod models;
 
 /// One word and its horizontal extent, as fractions of the picture's width.
+/// The text is in reading order, also for right-to-left writing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub text: String,
@@ -31,6 +32,9 @@ pub struct Line {
     pub words: Vec<Word>,
     /// How sure the recogniser is of this line, 0 to 1.
     pub sure: f32,
+    /// Where the letters stand, if the recogniser can tell: the line that
+    /// tails of letters like g and p hang below. Same measure as `bottom`.
+    pub base: Option<f32>,
 }
 
 /// What a part of a scanned page is, when it is not running text.
@@ -181,6 +185,42 @@ pub fn system() -> Option<Box<dyn Recognizer>> {
     }
 }
 
+/// Hebrew, Arabic and their relatives.
+pub(crate) fn right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
+}
+
+/// Turn a word that was read from left to right, as it stands on the page,
+/// into reading order. Numbers inside it already are.
+pub(crate) fn reading_order(seen: &str) -> String {
+    if !seen.chars().any(right_to_left) {
+        return seen.to_string();
+    }
+    let turned: Vec<char> = seen.chars().rev().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < turned.len() {
+        if turned[i].is_ascii_alphanumeric() || ('\u{660}'..='\u{669}').contains(&turned[i]) {
+            let mut j = i;
+            while j < turned.len()
+                && (turned[j].is_ascii_alphanumeric()
+                    || ('\u{660}'..='\u{669}').contains(&turned[j])
+                    || (matches!(turned[j], '.' | ',' | ':' | '/' | '-')
+                        && j + 1 < turned.len()
+                        && turned[j + 1].is_ascii_digit()))
+            {
+                j += 1;
+            }
+            out.extend(turned[i..j].iter().rev());
+            i = j;
+        } else {
+            out.push(turned[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 fn median(mut v: Vec<f32>) -> f32 {
     if v.is_empty() {
         return 0.0;
@@ -195,6 +235,11 @@ fn hangs(text: &str) -> bool {
         matches!(
             c,
             'g' | 'j' | 'p' | 'q' | 'y' | ',' | ';' | '(' | ')' | 'Q' | '/'
+                // Cyrillic
+                | '\u{440}' | '\u{443}' | '\u{444}' | '\u{449}' | '\u{446}' | '\u{434}'
+                // Greek
+                | '\u{3b3}' | '\u{3b7}' | '\u{3bc}' | '\u{3c1}' | '\u{3c6}' | '\u{3c7}'
+                | '\u{3c8}' | '\u{3c2}' | '\u{3b6}' | '\u{3be}' | '\u{3b2}'
         )
     })
 }
@@ -260,6 +305,17 @@ fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
         });
     }
     out
+}
+
+/// Whether the ink of a line reaches below the line its letters stand on.
+fn tails(l: &Line) -> bool {
+    match l.base {
+        Some(b) if b > l.top && b <= l.bottom => (l.bottom - b) > 0.1 * (l.bottom - l.top),
+        _ => {
+            let text: String = l.words.iter().map(|w| w.text.as_str()).collect();
+            hangs(&text)
+        }
+    }
 }
 
 /// Read the pages that are pictures of text. Returns how many pages were
@@ -329,10 +385,9 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         .flat_map(|(pi, ii, lines, _)| {
             let h = raw.pages[*pi].images[*ii].h;
             lines.iter().map(move |l| {
-                let text: String = l.words.iter().map(|w| w.text.as_str()).collect();
                 let ink = (l.bottom - l.top) * h;
                 // Without descenders the box is about a fifth shorter.
-                if hangs(&text) { ink } else { ink * 1.22 }
+                if tails(l) { ink } else { ink * 1.22 }
             })
         })
         .collect();
@@ -346,15 +401,18 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
             let heading = regions
                 .iter()
                 .any(|r| r.kind == Kind::Heading && r.holds(l));
-            let text: String = l.words.iter().map(|w| w.text.as_str()).collect();
-            let hang = hangs(&text);
+            let hang = tails(l);
             let ink = (l.bottom - l.top) * img.h;
             let full = if hang { ink } else { ink * 1.22 };
             let ordinary = usual > 0.0 && full > 0.72 * usual && full < 1.3 * usual;
             let full = if ordinary { usual } else { full };
             let size = ((full * 0.86) * 2.0).round() / 2.0;
             let bottom = img.y + l.bottom * img.h;
-            let base = if hang { bottom - 0.2 * full } else { bottom };
+            let base = match l.base {
+                Some(b) if b > l.top && b <= l.bottom => img.y + b * img.h,
+                _ if hang => bottom - 0.2 * full,
+                _ => bottom,
+            };
             let mut prev_end: Option<f32> = None;
             for w in &l.words {
                 let n = w.text.chars().count().max(1) as f32;
@@ -373,7 +431,10 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
                     });
                 }
                 let step = (x1 - x0).max(0.0) / n;
+                // Right-to-left writing starts at the right end of the word.
+                let rtl = w.text.chars().any(right_to_left);
                 for (k, ch) in w.text.chars().enumerate() {
+                    let k = if rtl { n as usize - 1 - k } else { k };
                     page.glyphs.push(Glyph {
                         ch,
                         x: x0 + k as f32 * step,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch the models for text recognition into app/models.
 
-The models are not kept in git (about 190 MB). Each file is pinned to one
+The models are not kept in git (about 220 MB). Each file is pinned to one
 revision and checked against its SHA-256, so a build always ships exactly
 the files that were reviewed (see ASSETS.md).
 
@@ -54,6 +54,18 @@ MODELS = [
     ("el_PP-OCRv5_mobile_rec", "el_PP-OCRv5_mobile_rec_onnx", "8152b89d2ee0e1d4c92decab75fe75e5e3d836b6", {
         "inference.onnx": "2acf17fcaea2bc81b878e311e6263b8885f48bb03796f75f9f30ed3242bbaa6d",
         "inference.yml": "17d85b2fe2d2f24cd4ab07bcbc33e0c126859b956ced36e281dc65e2d0c1f0bf",
+    }),
+    ("arabic_PP-OCRv5_mobile_rec", "arabic_PP-OCRv5_mobile_rec_onnx", "14aaedcd75825982689ecf5cd64ab33ee083215a", {
+        "inference.onnx": "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110",
+        "inference.yml": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
+    }),
+    ("korean_PP-OCRv5_mobile_rec", "korean_PP-OCRv5_mobile_rec_onnx", "5c6f574b8e2230adf4287b33e736d71b9fabd28e", {
+        "inference.onnx": "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08",
+        "inference.yml": "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998",
+    }),
+    ("devanagari_PP-OCRv5_mobile_rec", "devanagari_PP-OCRv5_mobile_rec_onnx", "251aec19e36739540d35e2cc943f6aa7503b98e5", {
+        "inference.onnx": "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986",
+        "inference.yml": "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54",
     }),
 ]
 

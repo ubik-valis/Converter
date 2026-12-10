@@ -11,7 +11,7 @@ Every piece of artwork, font, sound or other creative asset in this repository.
 | Worn-page test pictures (German, Japanese, Russian) and scanned textbook page | `tests/fixtures/worn-*.jpg`, `tests/fixtures/scanned-textbook.png` | Made for this project: original texts rendered in system fonts, saved as pictures and degraded by a script | Same as the project | 2026-12-10 |
 | PP-OCRv6_small_det, PP-OCRv6_small_rec (text recognition models) | shipped in `app/models/text-lines`, `app/models/text`; fetched by `scripts/fetch_models.py`, not in git | https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx, https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx (PaddlePaddle Authors) | Apache-2.0 | 2026-12-10 |
 | PP-DocLayoutV4 (page layout model) | shipped in `app/models/layout`; fetched, not in git | https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx (PaddlePaddle Authors) | Apache-2.0 | 2026-12-10 |
-| cyrillic_, th_, el_PP-OCRv5_mobile_rec (script readers) | shipped in `app/models/*_PP-OCRv5_mobile_rec`; fetched, not in git | https://huggingface.co/PaddlePaddle (the `_onnx` repositories of the same names) | Apache-2.0 | 2026-12-10 |
+| cyrillic_, el_, arabic_, korean_, devanagari_, th_PP-OCRv5_mobile_rec (script readers) | shipped in `app/models/*_PP-OCRv5_mobile_rec`; fetched, not in git | https://huggingface.co/PaddlePaddle (the `_onnx` repositories of the same names) | Apache-2.0 | 2026-12-10 |
 | ONNX Runtime 1.32.0 (runs the models) | shipped in `app/models` as a library built from source by the release workflow with `--no_telemetry` | https://github.com/microsoft/onnxruntime (Microsoft) | MIT | 2026-12-10 |
 
 Notes

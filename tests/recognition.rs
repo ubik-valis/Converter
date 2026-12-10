@@ -79,6 +79,7 @@ impl Recognizer for Typed {
                         bottom: top + if hangs { *height } else { height * 0.82 },
                         words,
                         sure: 0.99,
+                        base: None,
                     }
                 })
                 .collect(),
@@ -433,20 +434,75 @@ fn the_models_read_worn_pages() {
     assert!(page.sure >= 0.95, "{}", page.sure);
 }
 
-/// Russian is beyond the main reader. The Cyrillic one is picked, and it
-/// knows it is not doing well: the page comes back as unsure, so the book
-/// is flagged instead of passing as good.
+/// A scanned page as a one-page PDF, converted with the models alone, as
+/// on Windows and Linux.
+fn convert_with_models(picture: &[u8]) -> Option<converter::Conversion> {
+    use_bundled_models();
+    let dir = ocr::models::folder()?;
+    let models = ocr::models::load(&dir).expect("the models load");
+    let img = image::load_from_memory(picture).unwrap().to_luma8();
+    let (w, h) = img.dimensions();
+    let pdf = scan_pdf(vec![(w, h, img.into_raw())]);
+    Some(convert_pdf_with(pdf, &options(), Some(&models)).unwrap())
+}
+
+/// Other writing systems have their own readers, picked by which one is
+/// surest of the page. Each page is a title and the same paragraph twice;
+/// it must come back as exactly that, in the right language.
 #[test]
-fn the_models_know_when_they_are_out_of_their_depth() {
-    let Some(page) = read_with_models(include_bytes!("fixtures/worn-russian.jpg")) else {
-        eprintln!("skipped: the models are not here (scripts/fetch_models.py)");
-        return;
-    };
-    let got = all_text(&page);
-    let cyrillic = got
-        .chars()
-        .filter(|c| ('\u{400}'..='\u{4ff}').contains(c))
-        .count();
-    assert!(cyrillic * 2 > got.chars().count(), "{got}");
-    assert!(page.sure < 0.9, "{}", page.sure);
+fn every_script_reader_reads_its_script() {
+    // (picture, language, title, paragraph, share of letters that may be wrong)
+    let pages: [(&[u8], &str, &str, &str, f32); 5] = [
+        (
+            include_bytes!("fixtures/worn-russian.jpg"),
+            "ru",
+            "Приливы и Луна",
+            "Дважды в сутки море поднимается и опускается, потому что Луна притягивает воду, обращённую к ней. Противоположная сторона Земли притягивается слабее, и там возникает второй горб. Когда Солнце и Луна стоят на одной линии, их силы складываются, и приливы бывают самыми высокими. Через неделю разница между полной и малой водой невелика. Портовые лоцманы ведут таблицы этих изменений уже более трёхсот лет, задолго до того, как их сумели объяснить.",
+            0.02,
+        ),
+        (
+            include_bytes!("fixtures/worn-greek.jpg"),
+            "el",
+            "Οι παλίρροιες και η Σελήνη",
+            "Δύο φορές την ημέρα η θάλασσα ανεβαίνει και κατεβαίνει, επειδή η Σελήνη έλκει το νερό που βρίσκεται απέναντί της. Η αντίθετη πλευρά της Γης έλκεται λιγότερο, και εκεί σχηματίζεται ένα δεύτερο εξόγκωμα. Όταν ο Ήλιος και η Σελήνη βρίσκονται στην ίδια ευθεία, οι δυνάμεις τους προστίθενται και οι παλίρροιες είναι οι υψηλότερες. Μία εβδομάδα αργότερα η διαφορά ανάμεσα στην πλημμυρίδα και την άμπωτη είναι μικρή.",
+            0.03,
+        ),
+        (
+            include_bytes!("fixtures/worn-korean.jpg"),
+            "ko",
+            "밀물과 썰물 그리고 달",
+            "바다는 하루에 두 번 높아졌다가 낮아집니다. 달이 자기 쪽을 향한 바닷물을 끌어당기기 때문입니다. 지구의 반대쪽은 덜 끌리기 때문에 그곳에도 두 번째 물마루가 생깁니다. 해와 달이 한 줄로 서면 두 힘이 더해져 밀물이 가장 높아집니다. 뱃사람들은 이것을 사리라고 부릅니다. 일주일 뒤에는 밀물과 썰물의 차이가 작아집니다. 항구의 도선사들은 삼백 년이 넘도록 이 변화를 표로 적어 왔습니다.",
+            0.08,
+        ),
+        (
+            include_bytes!("fixtures/worn-hindi.jpg"),
+            "hi",
+            "ज्वार-भाटा और चंद्रमा",
+            "समुद्र दिन में दो बार चढ़ता और उतरता है, क्योंकि चंद्रमा अपने सामने वाले पानी को खींचता है। पृथ्वी का दूसरा भाग कम खिंचता है, इसलिए वहाँ भी एक दूसरा उभार बनता है। जब सूर्य और चंद्रमा एक सीध में होते हैं, तो दोनों का बल जुड़ जाता है और ज्वार सबसे ऊँचा होता है। एक सप्ताह बाद ज्वार और भाटे का अंतर कम रह जाता है।",
+            0.15,
+        ),
+        // Right to left: the readers report letters as they stand on the
+        // page, and the book must have them in reading order.
+        (
+            include_bytes!("fixtures/scanned-arabic.png"),
+            "ar",
+            "المد والجزر والقمر",
+            "يرتفع البحر وينخفض مرتين في اليوم لأن القمر يجذب الماء المقابل له. أما الجانب البعيد من الأرض فيجذبه القمر بقوة أقل، فيتكون هناك انتفاخ ثان. وعندما تقع الشمس والقمر على خط واحد تجتمع قوتاهما ويبلغ المد أعلى مستوياته. وبعد أسبوع يصبح الفرق بين المد والجزر صغيرا. وقد دون مرشدو الموانئ جداول لهذه التغيرات منذ أكثر من ثلاثمائة عام.",
+            0.04,
+        ),
+    ];
+    for (picture, language, title, paragraph, allowed) in pages {
+        let Some(c) = convert_with_models(picture) else {
+            eprintln!("skipped: the models are not here (scripts/fetch_models.py)");
+            return;
+        };
+        let got = texts(&c.document);
+        let want = [title, paragraph, paragraph];
+        assert_eq!(got.len(), 3, "{language}: {got:#?}");
+        let (want, got) = (want.join(" "), got.join(" "));
+        let off = wrong(&want, &got);
+        assert!(off <= allowed, "{language}: {off} wrong\n{got}");
+        assert_eq!(c.document.language, language);
+        assert!(c.issues.iter().any(|i| i.code == "recognized"));
+    }
 }
