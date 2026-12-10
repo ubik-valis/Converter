@@ -32,8 +32,10 @@ function render(item) {
   const status = el.querySelector(".status");
   const notes = el.querySelector(".notes");
   const reveal = el.querySelector(".reveal");
+  const review = el.querySelector(".review");
   notes.hidden = true;
   reveal.hidden = true;
+  review.hidden = true;
   if (item.state === "waiting") status.textContent = t.waiting;
   if (item.state === "working") status.textContent = t.working;
   if (item.state === "failed") status.textContent = item.error;
@@ -42,6 +44,7 @@ function render(item) {
     const title = r.title && r.title + ".pdf" !== item.name ? r.title : "";
     status.textContent = [t.done, title, t.doneDetail(r.chapters, r.images)].filter(Boolean).join(" · ");
     reveal.hidden = false;
+    review.hidden = false;
     if (r.warnings.length) {
       notes.hidden = false;
       notes.querySelector("summary").textContent = t.notes(r.warnings.length);
@@ -63,10 +66,13 @@ function add(path) {
   const item = { id: nextId++, path, name: baseName(path), state: "waiting", el };
   el.querySelector(".reveal").textContent = t.reveal;
   el.querySelector(".reveal").addEventListener("click", () => tauri.opener.revealItemInDir(item.result.output));
+  el.querySelector(".review").textContent = t.review;
+  el.querySelector(".review").addEventListener("click", () => openReview(item));
   const remove = el.querySelector(".remove");
   remove.setAttribute("aria-label", t.remove(item.name));
   remove.addEventListener("click", () => {
     if (item.state === "working") return;
+    forget(item);
     items.splice(items.indexOf(item), 1);
     el.remove();
     refresh();
@@ -109,6 +115,158 @@ async function work() {
   busy = false;
 }
 
+// --- review and fix ----------------------------------------------------------------
+
+/** The book being reviewed: its list item, pending kind changes, chosen cover. */
+let reviewing = null;
+
+function forget(item) {
+  if (item.result && tauri) tauri.core.invoke("forget", { id: item.result.id });
+}
+
+const kindOf = (el) => (el.dataset.kind === "p" ? 0 : Number(el.dataset.kind.slice(1)));
+
+function showView(review) {
+  $("review").hidden = !review;
+  $("files").hidden = review;
+  document.querySelector("body > .bar").hidden = review;
+  document.querySelector(".foot").hidden = review;
+}
+
+function select(el) {
+  const book = $("book");
+  book.querySelector(".selected")?.classList.remove("selected");
+  reviewing.selected = el;
+  el?.classList.add("selected");
+  for (const chip of document.querySelectorAll(".chip")) {
+    chip.disabled = !el;
+    chip.setAttribute("aria-pressed", String(!!el && kindOf(el) === Number(chip.dataset.kind)));
+  }
+}
+
+function setKind(el, kind) {
+  if (kindOf(el) === kind) return el;
+  const tag = kind === 0 ? "p" : `h${kind}`;
+  const next = document.createElement(tag);
+  next.append(...el.childNodes);
+  next.dataset.b = el.dataset.b;
+  next.dataset.kind = tag;
+  el.replaceWith(next);
+  reviewing.kinds.set(Number(next.dataset.b), kind);
+  reviewing.dirty = true;
+  buildOutline();
+  return next;
+}
+
+function buildOutline() {
+  const heads = [...$("book").querySelectorAll("[data-kind^='h']")];
+  $("outline-empty").hidden = heads.length > 0;
+  $("outline").replaceChildren(
+    ...heads.map((h) => {
+      const li = document.createElement("li");
+      const level = kindOf(h);
+      li.className = `lvl${Math.min(level, 4)}`;
+      const jump = Object.assign(document.createElement("button"), { type: "button", className: "jump", textContent: h.textContent });
+      jump.addEventListener("click", () => {
+        h.scrollIntoView({ block: "center" });
+        select(h);
+      });
+      const pick = document.createElement("select");
+      pick.setAttribute("aria-label", t.kindFor(h.textContent));
+      const levels = level > 3 ? [0, 1, 2, 3, level] : [0, 1, 2, 3];
+      for (const k of levels) pick.append(new Option(k <= 3 ? t.kindNames[k] : `${t.kindNames[1].replace("1", "")}${k}`, k, false, k === level));
+      pick.addEventListener("change", () => select(setKind(h, Number(pick.value))));
+      li.append(jump, pick);
+      return li;
+    }),
+  );
+}
+
+function buildCovers(review) {
+  const choice = (asset, label, src) => {
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "cover" });
+    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-pressed", String(reviewing.cover === asset));
+    if (src) b.append(Object.assign(document.createElement("img"), { src, alt: "" }));
+    else b.textContent = label;
+    b.addEventListener("click", () => {
+      reviewing.cover = asset;
+      reviewing.dirty = true;
+      for (const o of $("covers").children) o.setAttribute("aria-pressed", String(o === b));
+    });
+    return b;
+  };
+  $("cover-set").hidden = review.covers.length === 0;
+  $("covers").replaceChildren(choice(null, t.noCover), ...review.covers.map((c, n) => choice(c.asset, t.coverN(n + 1), c.src)));
+}
+
+async function openReview(item) {
+  const review = await tauri.core.invoke("review", { id: item.result.id });
+  reviewing = { item, kinds: new Map(), cover: review.cover, dirty: false, selected: null };
+  $("f-title").value = review.title;
+  $("f-author").value = review.author;
+  $("f-language").value = review.language;
+  // The fragment comes from the app's own backend, which escapes all text.
+  $("book").innerHTML = review.html;
+  $("book").scrollTop = 0;
+  buildCovers(review);
+  buildOutline();
+  select(null);
+  showView(true);
+  $("review-back").focus();
+}
+
+function closeReview() {
+  showView(false);
+  $("book").replaceChildren();
+  $("covers").replaceChildren();
+  reviewing?.item.el.querySelector(".review").focus();
+  reviewing = null;
+}
+
+$("book").addEventListener("click", (event) => {
+  const el = event.target.closest("[data-kind]");
+  if (el && reviewing) select(el);
+});
+
+for (const chip of document.querySelectorAll(".chip")) {
+  chip.textContent = t.kindNames[Number(chip.dataset.kind)];
+  chip.addEventListener("click", () => reviewing?.selected && select(setKind(reviewing.selected, Number(chip.dataset.kind))));
+}
+
+$("details").addEventListener("input", () => { if (reviewing) reviewing.dirty = true; });
+$("details").addEventListener("submit", (event) => event.preventDefault());
+
+$("review-back").addEventListener("click", () => {
+  if (reviewing?.dirty) $("discard").showModal();
+  else closeReview();
+});
+$("discard").addEventListener("close", () => {
+  if ($("discard").returnValue === "discard") closeReview();
+});
+
+$("review-save").addEventListener("click", async () => {
+  if (!$("details").reportValidity()) return;
+  const { item } = reviewing;
+  const changes = {
+    title: $("f-title").value,
+    author: $("f-author").value,
+    language: $("f-language").value,
+    cover: reviewing.cover,
+    kinds: [...reviewing.kinds.entries()],
+  };
+  try {
+    item.result = await tauri.core.invoke("save_review", { id: item.result.id, changes });
+    render(item);
+    closeReview();
+    announce(t.saved(item.name));
+  } catch {
+    announce(t.saveFailed);
+    $("review-save").textContent = t.saveFailed;
+    setTimeout(() => { $("review-save").textContent = t.save; }, 4000);
+  }
+});
+
 // --- controls ------------------------------------------------------------------
 
 function showDest() {
@@ -134,6 +292,7 @@ $("dest").addEventListener("click", async () => {
 
 $("clear").addEventListener("click", () => {
   for (const item of items.filter((i) => i.state === "done" || i.state === "failed")) {
+    forget(item);
     items.splice(items.indexOf(item), 1);
     item.el.remove();
   }
