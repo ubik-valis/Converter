@@ -73,6 +73,8 @@ pub struct RawPage {
     /// Drawn shapes that are not straight lines: parts of charts and
     /// diagrams, backgrounds, text set as outlines.
     pub shapes: usize,
+    /// Set by layout analysis when it flips a right-to-left page.
+    pub mirrored: bool,
 }
 
 #[derive(Clone, Debug)]

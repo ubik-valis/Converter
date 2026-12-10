@@ -14,6 +14,11 @@ fn expand(ch: char, out: &mut String) {
         '\u{fb03}' => out.push_str("ffi"),
         '\u{fb04}' => out.push_str("ffl"),
         '\u{fb05}' | '\u{fb06}' => out.push_str("st"),
+        // Arabic and Hebrew letters stored in the shape they are drawn in.
+        '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' => {
+            use unicode_normalization::UnicodeNormalization;
+            out.extend(std::iter::once(ch).nfkc());
+        }
         // Characters XML 1.0 cannot carry.
         '\u{fffe}' | '\u{ffff}' => {}
         c if c.is_control() => {}
@@ -195,9 +200,7 @@ pub enum Join {
     Direct,
 }
 
-fn spaceless_script(c: char) -> bool {
-    matches!(c as u32, 0x3000..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xff60 | 0x20000..=0x2ffff)
-}
+use super::lang::spaceless as spaceless_script;
 
 /// How do `prev` (end of one line) and `next` (start of the following) join?
 pub fn join_kind(prev: &str, next: &str, vocab: &Vocabulary) -> Join {

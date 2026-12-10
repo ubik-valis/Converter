@@ -5,6 +5,7 @@
 //! classification, table of contents.
 
 pub mod geometry;
+mod lang;
 mod notes;
 mod table;
 pub mod text;
@@ -475,76 +476,6 @@ fn code_text(p: &Para, ctx: &Ctx) -> String {
     out
 }
 
-fn guess_language(text: &str) -> Option<&'static str> {
-    const LANGS: &[(&str, &[&str])] = &[
-        (
-            "en",
-            &[
-                "the", "and", "of", "to", "that", "is", "was", "with", "for", "this",
-            ],
-        ),
-        (
-            "de",
-            &[
-                "der", "die", "und", "das", "nicht", "ist", "mit", "den", "ein", "auch",
-            ],
-        ),
-        (
-            "fr",
-            &[
-                "le", "les", "et", "des", "est", "une", "dans", "que", "pour", "pas",
-            ],
-        ),
-        (
-            "es",
-            &[
-                "el", "los", "las", "que", "una", "por", "con", "para", "del", "como",
-            ],
-        ),
-        (
-            "it",
-            &[
-                "il", "che", "di", "per", "non", "una", "sono", "con", "della", "anche",
-            ],
-        ),
-        (
-            "nl",
-            &[
-                "het", "een", "van", "dat", "niet", "zijn", "voor", "met", "ook", "maar",
-            ],
-        ),
-        (
-            "pt",
-            &[
-                "os", "que", "uma", "para", "com", "por", "mais", "como", "dos", "foi",
-            ],
-        ),
-    ];
-    let mut scores = vec![0usize; LANGS.len()];
-    let mut total = 0usize;
-    for w in text
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty())
-        .take(20_000)
-    {
-        total += 1;
-        let w = w.to_lowercase();
-        for (i, (_, words)) in LANGS.iter().enumerate() {
-            if words.contains(&w.as_str()) {
-                scores[i] += 1;
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..LANGS.len()).collect();
-    order.sort_by(|a, b| scores[*b].cmp(&scores[*a]));
-    let (best, second) = (scores[order[0]], scores[order[1]]);
-    if total >= 40 && best * 20 >= total && best * 2 >= second * 3 {
-        Some(LANGS[order[0]].0)
-    } else {
-        None
-    }
-}
-
 fn fnv(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data {
@@ -572,7 +503,65 @@ fn clean_title(t: &str) -> Option<String> {
 }
 
 /// Turn the raw page model into a document.
-pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
+/// Turn a page written right to left into its mirror image, so that
+/// everything after this reads it from the left like any other page:
+/// lines start at the left margin, paragraphs are ragged on the right,
+/// the first table column is on the left.
+fn mirror_rtl(raw: &mut RawDoc) {
+    for page in &mut raw.pages {
+        let letters = page.glyphs.iter().filter(|g| g.ch.is_alphabetic()).count();
+        let rtl = page.glyphs.iter().filter(|g| lang::is_rtl(g.ch)).count();
+        if rtl * 2 <= letters {
+            continue;
+        }
+        let w = page.width;
+        page.mirrored = true;
+        // A ligature (lam with alef, most of all) is one drawn shape that
+        // stands for two letters. They arrive in reading order, sharing
+        // the shape's width half and half, while all else is in drawing
+        // order: swap them so the flip below puts them right.
+        for i in 1..page.glyphs.len() {
+            let (a, b) = (&page.glyphs[i - 1], &page.glyphs[i]);
+            if a.ch == '\u{644}'
+                && "\u{627}\u{623}\u{625}\u{622}\u{645}\u{62d}\u{62c}\u{62e}\u{64a}\u{649}\u{647}"
+                    .contains(b.ch)
+                && a.w > 0.0
+                && (a.w - b.w).abs() < 0.002
+                && (a.x + a.w - b.x).abs() < 0.02
+                && (a.base - b.base).abs() < 0.01
+                // In a font whose letters are all one width this proves
+                // nothing: the neighbours on the line must differ.
+                && {
+                    let near = |k: Option<usize>| {
+                        k.and_then(|k| page.glyphs.get(k))
+                            .filter(|n| (n.base - a.base).abs() < 0.01)
+                            .map(|n| (n.w - a.w).abs() > 0.002)
+                    };
+                    let (before, after) = (near(i.checked_sub(2)), near(Some(i + 1)));
+                    (before.is_some() || after.is_some())
+                        && before.unwrap_or(true)
+                        && after.unwrap_or(true)
+                }
+            {
+                let (ca, cb) = (a.ch, b.ch);
+                page.glyphs[i - 1].ch = cb;
+                page.glyphs[i].ch = ca;
+            }
+        }
+        for g in &mut page.glyphs {
+            g.x = w - g.x - g.w.max(0.0);
+        }
+        for i in &mut page.images {
+            i.x = w - i.x - i.w;
+        }
+        for r in &mut page.rules {
+            (r.x0, r.x1) = (w - r.x1, w - r.x0);
+        }
+    }
+}
+
+pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
+    mirror_rtl(&mut raw);
     let mut warnings: Vec<Issue> = raw
         .warnings
         .iter()
@@ -594,15 +583,12 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
         .fold((0usize, 0usize), |(m, a), g| (m + g.mono as usize, a + 1));
     let body_mono = all_n > 0 && mono_n * 10 > all_n * 6;
 
-    let (mut bad, mut total_chars, mut rtl) = (0usize, 0usize, 0usize);
+    let (mut bad, mut total_chars) = (0usize, 0usize);
     for g in page_rows.iter().flatten().flat_map(|r| r.gs.iter()) {
         total_chars += 1;
         let c = g.ch as u32;
         if g.ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000 {
             bad += 1;
-        }
-        if (0x590..=0x8ff).contains(&c) || (0xfb1d..=0xfdff).contains(&c) {
-            rtl += 1;
         }
     }
 
@@ -1096,7 +1082,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
         .language
         .clone()
         .or(raw.language.clone())
-        .or_else(|| guess_language(&all_text).map(|s| s.to_string()))
+        .or_else(|| lang::guess(&all_text).map(|s| s.to_string()))
         .unwrap_or_else(|| "und".to_string());
     let cover = match pres.first() {
         Some(Pre {
@@ -1215,12 +1201,6 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
                 format!("{bad} characters could not be decoded and may show as symbols."),
             ));
         }
-    }
-    if rtl * 5 > total_chars.max(1) {
-        warnings.push(Issue::check(
-            "right-to-left",
-            "Right-to-left text is not fully supported yet; word order may be wrong.",
-        ));
     }
 
     let doc = Document {
