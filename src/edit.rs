@@ -271,5 +271,17 @@ pub fn preview_html(doc: &Document, image_budget: usize) -> String {
             }
         }
     }
+    if !doc.notes.is_empty() {
+        out.push_str("<div class=\"notes\">\n");
+        for note in &doc.notes {
+            let _ = writeln!(
+                out,
+                "<p><sup>{}</sup> {}</p>",
+                esc(&note.label),
+                inlines(&note.inlines)
+            );
+        }
+        out.push_str("</div>\n");
+    }
     out
 }

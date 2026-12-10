@@ -66,7 +66,31 @@ pub enum Block {
     /// Rows of cells (a line break inside a cell starts a new line in it),
     /// column widths in points, drawn lines, bold first row.
     Table(Vec<Vec<String>>, Vec<f32>, TableLines, bool),
+    /// Footnotes at the foot of the current column: marker and text. The
+    /// flow moves on to the next column afterwards.
+    Footnotes(Vec<(String, String)>, NoteMarks),
     PageBreak,
+}
+
+/// How a footnote's marker is set in front of its text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoteMarks {
+    /// Small and raised, as in the running text.
+    Raised,
+    /// `1. Text`
+    Dotted,
+    /// `1 Text`
+    Plain,
+}
+
+pub fn notes(items: &[(&str, &str)], marks: NoteMarks) -> Block {
+    Block::Footnotes(
+        items
+            .iter()
+            .map(|(l, t)| (l.to_string(), t.to_string()))
+            .collect(),
+        marks,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -567,6 +591,79 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                 f.gap(10.0);
                 f.after_heading = false;
             }
+            Block::Footnotes(items, marks) => {
+                let (size, leading) = (st.body_size * 0.8, st.body_size);
+                let width = f.col_w();
+                let mut lines: Vec<Vec<Seg>> = Vec::new();
+                for (label, text) in items {
+                    let lead = match marks {
+                        NoteMarks::Raised => format!("{label} "),
+                        NoteMarks::Dotted => format!("{label}. "),
+                        NoteMarks::Plain => format!("{label} "),
+                    };
+                    let lead_w = text_w(&lead, Style::Regular, size);
+                    let mut cur = String::new();
+                    let mut first = true;
+                    let mut flush = |cur: &mut String, first: &mut bool| {
+                        let mut segs = Vec::new();
+                        if *first {
+                            match marks {
+                                NoteMarks::Raised => {
+                                    segs.push(Seg {
+                                        style: Style::Regular,
+                                        text: label.clone(),
+                                        scale: 0.65,
+                                        rise: size * 0.35,
+                                    });
+                                    segs.push(Seg::new(Style::Regular, format!(" {cur}")));
+                                }
+                                _ => segs.push(Seg::new(Style::Regular, format!("{lead}{cur}"))),
+                            }
+                        } else {
+                            segs.push(Seg::new(Style::Regular, cur.clone()));
+                        }
+                        lines.push(segs);
+                        cur.clear();
+                        *first = false;
+                    };
+                    for word in text.split(' ') {
+                        let room = width - if first { lead_w } else { 0.0 };
+                        let trial = if cur.is_empty() {
+                            word.to_string()
+                        } else {
+                            format!("{cur} {word}")
+                        };
+                        if text_w(&trial, Style::Regular, size) > room && !cur.is_empty() {
+                            flush(&mut cur, &mut first);
+                            cur = word.to_string();
+                        } else {
+                            cur = trial;
+                        }
+                    }
+                    flush(&mut cur, &mut first);
+                }
+                let top = st.margin_b + lines.len() as f32 * leading;
+                assert!(f.y >= top + 14.0, "no room left for the footnotes");
+                let left = f.left();
+                f.push(Item::Rule {
+                    x0: left,
+                    y0: top + 4.0,
+                    x1: left + 110.0,
+                    y1: top + 4.0,
+                    width: 0.4,
+                });
+                for (n, segs) in lines.into_iter().enumerate() {
+                    f.push(Item::Line(LineItem {
+                        x: left,
+                        y: top - size * 0.8 - n as f32 * leading,
+                        size,
+                        word_space: 0.0,
+                        segs,
+                    }));
+                }
+                f.next_col();
+                f.after_heading = true;
+            }
             Block::Centered(t, size, style) => {
                 f.gap(size * 0.6);
                 let s = Span {
@@ -612,7 +709,7 @@ pub fn expected(blocks: &[Block]) -> Vec<String> {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
-            Block::Image { .. } | Block::PageBreak => {}
+            Block::Image { .. } | Block::PageBreak | Block::Footnotes(..) => {}
         }
     }
     out

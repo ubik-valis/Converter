@@ -47,6 +47,7 @@ pub fn line_inlines(line: &Line) -> Vec<Inline> {
             mono: g.mono,
             sup: g.sup,
             sub: g.sub,
+            note: (g.note > 0).then(|| format!("fn{}", g.note)),
         };
         let space = prev.is_some_and(|p| gap_is_space(p, g));
         match out.last_mut() {

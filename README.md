@@ -52,7 +52,8 @@ It works out what the page *means*, not just where the letters sit.
 | **Paragraphs** | Lines are joined back into paragraphs, across columns and page breaks. Words split at line ends are put back together; real compounds like *well-known* keep their hyphen. |
 | **Reading order** | Two- and three-column pages are read column by column, including headings that span the full width. |
 | **Clean pages** | Running headers, footers and page numbers are recognised by their repetition and removed. No settings to tune per file. |
-| **Structure** | Headings by level, a nested table of contents (from the PDF's bookmarks when it has them), bullet and numbered lists, code blocks with their indentation, footnote markers. |
+| **Structure** | Headings by level, a nested table of contents (from the PDF's bookmarks when it has them), bullet and numbered lists, code blocks with their indentation. |
+| **Footnotes** | Notes at the foot of a page are taken out of the text and linked: tap the marker to read the note, tap the note's number to jump back. Readers that support it show the note in a pop-up. |
 | **Tables** | Tables come out as real tables, whether they are drawn with a full grid, with lines above and below only, or with no lines at all. Cells that wrap over several lines stay one cell. |
 | **Formatting** | Bold, italic and monospaced text survive. |
 | **Pictures** | Images stay where they belong. Page backgrounds and logos repeated on every page are dropped; a full-page first image becomes the cover. |
@@ -131,6 +132,7 @@ text in many physical forms, so the expected result is always known exactly.
 |---|---|
 | **Round trip** | 24 ways of encoding a PDF × 9 page layouts = 216 files that must each give back the source text exactly, as a valid EPUB. Font types, text operators, compression, cross-reference styles, rotated pages, columns, headers and footers. |
 | **Scenarios** | One test per feature: inline styles, heading levels and contents, bookmarks, lists, code, every image colour model, covers, metadata, language detection, non-Latin scripts, hyphenation. |
+| **Footnotes** | Raised, dotted and plain markers, symbols such as * and †, numbering that restarts on every page, notes under one of two columns, a paragraph that runs on past the notes, and small print or exponents that must *not* become notes. |
 | **Tables** | Grids, row lines only, no lines, wrapped and empty cells, tables inside a column, and things that must *not* become tables (framed pages, separator lines, prose in columns). |
 | **Robustness** | Files that are not PDFs, truncated files, 240 randomly damaged files, pathological structures, protected files. Converter may refuse; it must never crash, hang or write a broken book. |
 | **Real software** | Pages printed to PDF by a Chromium browser in four layouts. |
@@ -151,7 +153,10 @@ cargo test --workspace --no-fail-fast
 - **Formulas** are not reconstructed; their text comes out as ordinary lines.
 - **Scans** without a text layer are kept as pictures; there is no OCR.
 - **Right-to-left** scripts are not reordered.
-- Footnote markers are raised, but not yet linked to their notes.
+- **Footnotes** are linked when the note stands at the foot of the page its
+  marker is on. Notes collected at the end of a chapter or book stay
+  ordinary text, a note that continues on the next page is cut in two, and
+  markers inside tables are not linked.
 - Pictures have no alternative text.
 - A compound word broken at a real hyphen that appears only once in the
   document is joined without its hyphen.
@@ -178,7 +183,7 @@ What would make the biggest difference, roughly in order:
 - [x] **Review and fix** — see the result in the app and correct the title,
       author, language, cover and heading levels
 - [x] **Tables** — ruled and aligned tables become real table markup
-- [ ] **Linked footnotes** — tap a marker, read the note, jump back
+- [x] **Linked footnotes** — tap a marker, read the note, jump back
 - [ ] **Accessibility** — alternative text prompts, page markers and the
       accessibility metadata that EPUB Accessibility 1.1 asks for
 - [ ] **Scanned books** — optional on-device text recognition
