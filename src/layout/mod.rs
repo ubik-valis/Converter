@@ -1252,11 +1252,24 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
         warnings.push(Issue::check(
             "recognized",
             format!(
-                "{} scanned page{} read by automatic text recognition on this computer. Expect some misread words; pictures on those pages are not kept.",
+                "{} scanned page{} read by automatic text recognition on this computer. Expect some misread words.",
                 n,
                 if n == 1 { " was" } else { "s were" }
             ),
         ));
+    }
+    if raw.unsure_pages > 0 {
+        let n = raw.unsure_pages;
+        let message = format!(
+            "On {} scanned page{} the text recognition was not sure of what it read. Expect many mistakes there.",
+            n,
+            if n == 1 { "" } else { "s" }
+        );
+        warnings.push(if n * 2 > raw.recognized_pages {
+            Issue::poor("recognized-unsure", message)
+        } else {
+            Issue::check("recognized-unsure", message)
+        });
     }
     if bad > 0 {
         if bad * 3 > total_chars {

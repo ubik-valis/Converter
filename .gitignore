@@ -1,5 +1,8 @@
 /target/
 /app/gen/
+/app/models/*
+!/app/models/README.md
+!/app/models/NOTICE.txt
 /.claude/
 .DS_Store
 *.epub.part

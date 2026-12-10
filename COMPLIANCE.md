@@ -123,3 +123,38 @@ texts, licences or third-party rights. Newest first.
   text only; it generates no content. Every book with machine-read pages
   carries a note saying so, and the About window explains it. It can be
   switched off on the command line (`--no-text-recognition`).
+
+## 2026-12-10 · Bundled models for text recognition and layout (AI feature)
+- **Change:** scanned pages are read by models shipped inside the app:
+  PP-OCRv6 (text lines and reading), PP-DocLayoutV4 (what is text, picture,
+  formula, table, running head) and three PP-OCRv5 script readers. They run
+  through ONNX Runtime. On macOS the system's recognition is used as well.
+- **Rule:** EU AI Act Art. 50; DSGVO and TDDDG § 25 (nothing sent, no
+  tracking); UrhG / licence rule (permissive only); CLAUDE.md stop-and-ask
+  for AI features, third-party components and anything sent to third
+  parties.
+- **Decisions (owner, 2026-12-10):** "check the licenses, then implement
+  them"; download of the model files approved; **option 1: a self-built
+  ONNX Runtime without reporting.**
+- **Licences:** all models Apache-2.0 (checked at the source, see
+  `ASSETS.md`), ONNX Runtime MIT, the `ort` wrapper MIT or Apache-2.0.
+  DocLayout-YOLO was rejected (AGPL-3.0).
+- **Usage reporting in ONNX Runtime:** Microsoft's official builds send
+  usage events to Microsoft by default. Such a build must not be shipped.
+  The release workflow builds the runtime from source with `--no_telemetry`
+  and refuses to continue if the library still contains the reporting code.
+  In addition the converter sets `ORT_DISABLE_TELEMETRY=1` before the
+  library is loaded, whatever build it is.
+- **Incident, 2026-12-10:** during the first trials on the developer's Mac,
+  Microsoft's official build was started seven times with reporting on,
+  with dummy input and no user files. It created an identifier folder,
+  which was removed. What was transmitted is not known. All later runs had
+  reporting switched off (verified: nothing is created).
+- **Transparency:** the models recognise printed text and page layout; they
+  generate no content. Books with machine-read pages carry a note; unsure
+  pages are flagged ("recognized-unsure") or left as pictures. The About
+  window says that machine-learning models are used and run locally.
+- **Open:** the self-built runtime has not been built yet; the workflow
+  step is untested until the first release run. The privacy policy should
+  mention on-device text recognition when the legal texts are written
+  (owner's decision).

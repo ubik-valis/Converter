@@ -972,6 +972,10 @@ libloading 0.7.4
     Licence: ISC
     Source:  https://github.com/nagisa/rust_libloading/
     Texts:   bbf1ea3140c4
+libloading 0.9.1
+    Licence: ISC
+    Source:  https://github.com/nagisa/rust_libloading/
+    Texts:   bbf1ea3140c4
 libredox 0.1.25
     Licence: MIT
     Source:  https://gitlab.redox-os.org/redox-os/libredox.git
@@ -996,6 +1000,10 @@ markup5ever 0.38.0
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/servo/html5ever
     Texts:   954f335b8baf, 35af0fd88338
+matrixmultiply 0.3.11
+    Licence: MIT/Apache-2.0
+    Source:  https://github.com/bluss/matrixmultiply/
+    Texts:   954f335b8baf, ba688422eec3
 md-5 0.11.0
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/RustCrypto/hashes
@@ -1036,6 +1044,10 @@ multiversion_no_op 1.0.0
     Licence: Apache-2.0 OR MIT
     Source:  https://github.com/hsivonen/multiversion_no_op
     Texts:   283ea6cc2997, 7dc2f6402447
+ndarray 0.17.2
+    Licence: MIT OR Apache-2.0
+    Source:  https://github.com/rust-ndarray/ndarray
+    Texts:   954f335b8baf, 4592fdb8ac55
 ndk 0.9.0
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/rust-mobile/ndk
@@ -1056,10 +1068,18 @@ nom 8.0.0
     Licence: MIT
     Source:  https://github.com/rust-bakery/nom
     Texts:   e9f8a16f9ed6
+num-complex 0.4.6
+    Licence: MIT OR Apache-2.0
+    Source:  https://github.com/rust-num/num-complex
+    Texts:   954f335b8baf, 14435fbcd271
 num-conv 0.2.2
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/jhpratt/num-conv
     Texts:   4bf96504d6e8, 4d83b119f786
+num-integer 0.1.47
+    Licence: MIT OR Apache-2.0
+    Source:  https://github.com/rust-num/num-integer
+    Texts:   954f335b8baf, 14435fbcd271
 num-traits 0.2.19
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/rust-num/num-traits
@@ -1168,6 +1188,14 @@ ordered-stream 0.2.0
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/danieldg/ordered-stream
     Texts:   954f335b8baf, 30fefc3a7d6a
+ort 2.0.0-rc.13
+    Licence: MIT OR Apache-2.0
+    Source:  https://github.com/pykeio/ort
+    Texts:   283ea6cc2997, b2653abd3fa1
+ort-sys 2.0.0-rc.13
+    Licence: MIT OR Apache-2.0
+    Source:  https://github.com/pykeio/ort
+    Texts:   283ea6cc2997, b2653abd3fa1
 pango 0.18.3
     Licence: MIT
     Source:  https://github.com/gtk-rs/gtk-rs-core
@@ -1340,6 +1368,10 @@ raw-window-handle 0.6.2
     Licence: MIT OR Apache-2.0 OR Zlib
     Source:  https://github.com/rust-windowing/raw-window-handle
     Texts:   4bf96504d6e8, aa69fda6dd94, 81976b4834c3
+rawpointer 0.2.1
+    Licence: MIT/Apache-2.0
+    Source:  https://github.com/bluss/rawpointer/
+    Texts:   954f335b8baf, fdd1c2117bcf
 rayon 1.12.0
     Licence: MIT OR Apache-2.0
     Source:  https://github.com/rayon-rs/rayon
@@ -12300,6 +12332,36 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+----- ba688422eec3 -----------------------------------------------------------
+
+Copyright (c) 2016 - 2023 Ulrik Sverdrup "bluss"
+Copyirhgt (c) 2018 R. Janis Goldschmidt
+Copyright (c) 2021 DutchGhost [constparse.rs]
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
 ----- 535a6aa345e8 -----------------------------------------------------------
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -12747,6 +12809,36 @@ PackageDownloadLocation: git://github.com/tauri-apps/muda
 PackageDownloadLocation: git+https://github.com/tauri-apps/muda.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/muda.git
 Creator: Person: Daniel Thompson-Yvetot
+
+----- 4592fdb8ac55 -----------------------------------------------------------
+
+Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
+			  Jim Turner,
+			  and ndarray developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ----- 42d8a095dbff -----------------------------------------------------------
 
@@ -13331,6 +13423,31 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+----- b2653abd3fa1 -----------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2023-2026 pyke.io
+Copyright (c) 2020 Nicolas Bigaouette
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ----- c43e20176655 -----------------------------------------------------------
 

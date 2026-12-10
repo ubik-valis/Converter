@@ -340,6 +340,14 @@ fn main() {
         .manage(Shelf::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // The models for text recognition ship inside the app.
+            use tauri::Manager as _;
+            if let Ok(dir) = app.path().resource_dir() {
+                converter::ocr::models::set_folder(dir.join("models"));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             convert,
             dropped,

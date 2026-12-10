@@ -8,10 +8,11 @@
 //! Recognition runs on this computer. On macOS it is the system's own text
 //! recognition; nothing is downloaded and nothing leaves the machine.
 
-use crate::pdf::{Glyph, RawDoc};
+use crate::pdf::{Glyph, RawDoc, RawImage};
 
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod models;
 
 /// One word and its horizontal extent, as fractions of the picture's width.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,16 +29,136 @@ pub struct Line {
     pub top: f32,
     pub bottom: f32,
     pub words: Vec<Word>,
+    /// How sure the recogniser is of this line, 0 to 1.
+    pub sure: f32,
+}
+
+/// What a part of a scanned page is, when it is not running text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A photograph, drawing or chart: kept as a picture.
+    Picture,
+    /// A formula set on its own line: kept as a picture.
+    Formula,
+    /// A table: kept as a picture.
+    Table,
+    /// Running head, foot or page number: left out.
+    Furniture,
+    /// A title or section heading.
+    Heading,
+}
+
+/// A part of the page, in fractions of the picture from its top-left
+/// corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+    pub kind: Kind,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl Region {
+    /// Whether the middle of a line lies in this region.
+    pub fn holds(&self, l: &Line) -> bool {
+        let (Some(a), Some(b)) = (l.words.first(), l.words.last()) else {
+            return false;
+        };
+        let (x, y) = ((a.x0 + b.x1) / 2.0, (l.top + l.bottom) / 2.0);
+        x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
+    }
+}
+
+/// What was read off one picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub lines: Vec<Line>,
+    /// How sure the recogniser is of the page as a whole, 0 to 1.
+    pub sure: f32,
+    /// The parts of the page that are not running text, if the recogniser
+    /// can tell.
+    pub regions: Vec<Region>,
+}
+
+impl Page {
+    /// A page whose sureness is that of its lines, longer lines weighing
+    /// more.
+    pub fn of(lines: Vec<Line>) -> Page {
+        let letters = |l: &Line| {
+            l.words
+                .iter()
+                .map(|w| w.text.chars().count())
+                .sum::<usize>()
+        };
+        let all: usize = lines.iter().map(letters).sum();
+        let sure = if all == 0 {
+            0.0
+        } else {
+            lines
+                .iter()
+                .map(|l| l.sure * letters(l) as f32)
+                .sum::<f32>()
+                / all as f32
+        };
+        Page {
+            lines,
+            sure,
+            regions: Vec::new(),
+        }
+    }
 }
 
 /// Something that can read text off a picture.
 pub trait Recognizer: Send + Sync {
     /// `image` is an encoded JPEG or PNG.
-    fn recognize(&self, image: &[u8]) -> Result<Vec<Line>, String>;
+    fn recognize(&self, image: &[u8]) -> Result<Page, String>;
+}
+
+/// A reading this sure is taken without asking anyone else.
+const SURE: f32 = 0.9;
+/// Below this a page is left as a picture: the text would be mostly wrong.
+const USABLE: f32 = 0.6;
+/// Below this the reader of the book is told to expect mistakes.
+const SHAKY: f32 = 0.85;
+
+/// Two recognisers: the second is asked when the first is not sure, and
+/// the surer reading wins.
+pub struct Either {
+    pub first: Box<dyn Recognizer>,
+    pub second: Box<dyn Recognizer>,
+}
+
+impl Recognizer for Either {
+    fn recognize(&self, image: &[u8]) -> Result<Page, String> {
+        let a = self.first.recognize(image);
+        if let Ok(p) = &a {
+            if p.sure >= SURE {
+                return a;
+            }
+        }
+        match (a, self.second.recognize(image)) {
+            (Ok(a), Ok(b)) => Ok(if b.sure > a.sure {
+                // What the first saw of the page's make-up still holds.
+                Page {
+                    regions: if b.regions.is_empty() {
+                        a.regions
+                    } else {
+                        b.regions
+                    },
+                    ..b
+                }
+            } else {
+                a
+            }),
+            (Ok(p), Err(_)) | (Err(_), Ok(p)) => Ok(p),
+            (Err(e), Err(_)) => Err(e),
+        }
+    }
 }
 
 /// The text recognition built into this operating system, if it has one.
-pub fn system() -> Option<Box<dyn Recognizer>> {
+pub fn system_only() -> Option<Box<dyn Recognizer>> {
     #[cfg(target_os = "macos")]
     {
         Some(Box::new(macos::Vision))
@@ -45,6 +166,18 @@ pub fn system() -> Option<Box<dyn Recognizer>> {
     #[cfg(not(target_os = "macos"))]
     {
         None
+    }
+}
+
+/// The best text recognition available here: the models that ship with the
+/// app, backed by what the operating system offers.
+pub fn system() -> Option<Box<dyn Recognizer>> {
+    let models: Option<Box<dyn Recognizer>> = models::folder()
+        .and_then(|dir| models::load(&dir).ok())
+        .map(|m| Box::new(m) as Box<dyn Recognizer>);
+    match (models, system_only()) {
+        (Some(first), Some(second)) => Some(Box::new(Either { first, second })),
+        (m, s) => m.or(s),
     }
 }
 
@@ -66,11 +199,75 @@ fn hangs(text: &str) -> bool {
     })
 }
 
+/// The pictures, formulas and tables of a scanned page, cut out of it.
+fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
+    let keep: Vec<&Region> = regions
+        .iter()
+        .filter(|r| matches!(r.kind, Kind::Picture | Kind::Formula | Kind::Table))
+        .collect();
+    if keep.is_empty() {
+        return Vec::new();
+    }
+    let Ok(img) = image::load_from_memory(&page.data) else {
+        return Vec::new();
+    };
+    let (w, h) = (img.width(), img.height());
+    let mut out = Vec::new();
+    for r in keep {
+        // A little air round the part, so nothing is shaved off.
+        let (ax, ay) = (0.006, 0.004);
+        let x0 = (((r.x0 - ax).max(0.0)) * w as f32) as u32;
+        let y0 = (((r.y0 - ay).max(0.0)) * h as f32) as u32;
+        let x1 = ((((r.x1 + ax).min(1.0)) * w as f32).ceil() as u32).min(w);
+        let y1 = ((((r.y1 + ay).min(1.0)) * h as f32).ceil() as u32).min(h);
+        if x1 <= x0 + 8 || y1 <= y0 + 8 {
+            continue;
+        }
+        let part = img.crop_imm(x0, y0, x1 - x0, y1 - y0);
+        let mut data = Vec::new();
+        let photo = page.mime == "image/jpeg";
+        let done = if photo {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 88)
+                .encode_image(&part.to_rgb8())
+                .is_ok()
+        } else {
+            part.write_to(
+                &mut std::io::Cursor::new(&mut data),
+                image::ImageFormat::Png,
+            )
+            .is_ok()
+        };
+        if !done {
+            continue;
+        }
+        out.push(RawImage {
+            alt: Some(
+                match r.kind {
+                    Kind::Formula => "Formula",
+                    Kind::Table => "Table",
+                    _ => "Figure",
+                }
+                .to_string(),
+            ),
+            x: page.x + x0 as f32 / w as f32 * page.w,
+            y: page.y + y0 as f32 / h as f32 * page.h,
+            w: (x1 - x0) as f32 / w as f32 * page.w,
+            h: (y1 - y0) as f32 / h as f32 * page.h,
+            data,
+            mime: if photo { "image/jpeg" } else { "image/png" },
+            px_w: x1 - x0,
+            px_h: y1 - y0,
+        });
+    }
+    out
+}
+
 /// Read the pages that are pictures of text. Returns how many pages were
 /// read.
 pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
-    // (page, picture, lines)
-    let mut read: Vec<(usize, usize, Vec<Line>)> = Vec::new();
+    // (page, picture, lines, regions)
+    let mut read: Vec<(usize, usize, Vec<Line>, Vec<Region>)> = Vec::new();
+    let mut shaky = 0usize;
     for (pi, page) in raw.pages.iter().enumerate() {
         let letters = page
             .glyphs
@@ -90,12 +287,25 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         else {
             continue;
         };
-        let Ok(lines) = rec.recognize(&img.data) else {
+        let Ok(seen) = rec.recognize(&img.data) else {
             continue;
         };
-        let lines: Vec<Line> = lines
+        if seen.sure < USABLE {
+            continue;
+        }
+        let sure = seen.sure;
+        let regions = seen.regions;
+        let lines: Vec<Line> = seen
+            .lines
             .into_iter()
             .filter(|l| l.bottom > l.top && !l.words.is_empty())
+            // Words inside a picture, a formula or a table stay part of
+            // the picture; running heads and page numbers are left out.
+            .filter(|l| {
+                !regions
+                    .iter()
+                    .any(|r| r.kind != Kind::Heading && r.holds(l))
+            })
             .collect();
         let chars: usize = lines
             .iter()
@@ -104,7 +314,10 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
             .sum();
         // A photograph with a caption or a sign in it is still a picture.
         if chars >= 40 {
-            read.push((pi, ii, lines));
+            if sure < SHAKY {
+                shaky += 1;
+            }
+            read.push((pi, ii, lines, regions));
         }
     }
 
@@ -113,7 +326,7 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     // paragraphs fall apart.
     let heights: Vec<f32> = read
         .iter()
-        .flat_map(|(pi, ii, lines)| {
+        .flat_map(|(pi, ii, lines, _)| {
             let h = raw.pages[*pi].images[*ii].h;
             lines.iter().map(move |l| {
                 let text: String = l.words.iter().map(|w| w.text.as_str()).collect();
@@ -125,10 +338,14 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         .collect();
     let usual = median(heights);
 
-    for (pi, ii, lines) in &read {
+    for (pi, ii, lines, regions) in &read {
         let page = &mut raw.pages[*pi];
         let img = page.images.remove(*ii);
+        page.images.extend(cut_out(&img, regions));
         for l in lines {
+            let heading = regions
+                .iter()
+                .any(|r| r.kind == Kind::Heading && r.holds(l));
             let text: String = l.words.iter().map(|w| w.text.as_str()).collect();
             let hang = hangs(&text);
             let ink = (l.bottom - l.top) * img.h;
@@ -163,7 +380,7 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
                         w: step,
                         base,
                         size: size.max(1.0),
-                        bold: false,
+                        bold: heading,
                         italic: false,
                         mono: false,
                         tag: 0,
@@ -174,5 +391,6 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         }
     }
     raw.recognized_pages = read.len();
+    raw.unsure_pages = shaky.min(read.len());
     read.len()
 }

@@ -1,6 +1,6 @@
 //! The text recognition that comes with macOS (the Vision framework).
 
-use super::{Line, Recognizer, Word};
+use super::{Line, Page, Recognizer, Word};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{AnyThread, available, msg_send};
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSRange};
@@ -12,7 +12,7 @@ use objc2_vision::{
 pub struct Vision;
 
 impl Recognizer for Vision {
-    fn recognize(&self, image: &[u8]) -> Result<Vec<Line>, String> {
+    fn recognize(&self, image: &[u8]) -> Result<Page, String> {
         autoreleasepool(|_| {
             let data = NSData::with_bytes(image);
             let handler = VNImageRequestHandler::initWithData_options(
@@ -35,7 +35,7 @@ impl Recognizer for Vision {
 
             let mut lines = Vec::new();
             let Some(results) = request.results() else {
-                return Ok(lines);
+                return Ok(Page::default());
             };
             for obs in results.iter() {
                 let Some(best) = obs.topCandidates(1).firstObject() else {
@@ -77,9 +77,15 @@ impl Recognizer for Vision {
                     }
                     at += units;
                 }
-                lines.push(Line { top, bottom, words });
+                let sure = best.confidence();
+                lines.push(Line {
+                    top,
+                    bottom,
+                    words,
+                    sure,
+                });
             }
-            Ok(lines)
+            Ok(Page::of(lines))
         })
     }
 }

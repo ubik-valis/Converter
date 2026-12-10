@@ -98,6 +98,8 @@ pub struct RawDoc {
     pub tags: Vec<Role>,
     /// Pages whose text was read off a picture by text recognition.
     pub recognized_pages: usize,
+    /// Of those, pages the recogniser was not sure about.
+    pub unsure_pages: usize,
 }
 
 /// The structure tree of a tagged PDF, flattened to what layout needs.

@@ -20,8 +20,12 @@ First public version.
   the PDF's own structure when it covers the text.
 - Pictures in place; page backgrounds and repeated ornaments dropped; a
   full-page first picture becomes the cover.
-- Scanned pages are read by the operating system's text recognition on
-  macOS, on the device.
+- Scanned pages are read by text recognition that ships inside the app
+  (PP-OCRv6) and runs on the device. A layout model (PP-DocLayoutV4) keeps
+  pictures, formulas and tables of a scanned page as pictures and leaves
+  out running heads and page numbers. On macOS the system's recognition is
+  used as well. Pages the recognition is unsure about are flagged or left
+  as pictures.
 - Every major writing system, including right-to-left scripts; about 60
   languages are recognised.
 
@@ -37,8 +41,10 @@ First public version.
 - `converter book.pdf` and `converter folder/`.
 
 ### Known limitations
-- No text recognition for scans on Windows and Linux; formulas and line
-  drawings are not reconstructed. The full list is in the README under "What it does not do
+- Scans in Cyrillic, Greek and Thai are read poorly, and other non-Latin
+  scripts (except Chinese and Japanese) not at all, on Windows and Linux.
+  Tables and formulas on scanned pages are kept as pictures. Formulas and
+  line drawings in ordinary PDFs are not reconstructed.
   yet".
 - The installers are not code-signed yet: macOS and Windows warn on first
   start.

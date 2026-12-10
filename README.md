@@ -59,7 +59,7 @@ It works out what the page *means*, not just where the letters sit.
 | **Formatting** | Bold, italic and monospaced text survive. |
 | **Pictures** | Images stay where they belong. Page backgrounds and logos repeated on every page are dropped; a full-page first image becomes the cover. |
 | **Languages** | Every major writing system: Latin with all its accents, Cyrillic, Greek, Armenian, Georgian, Arabic, Hebrew, Persian and Urdu (right to left, put back into reading order), the scripts of India, Thai, Lao, Khmer, Burmese, Tibetan, Amharic, Korean, Japanese and Chinese. About 60 languages are recognised, so the reader hyphenates and reads aloud correctly. |
-| **Scanned books** | On a Mac, pages that are only pictures of text are read by the system's own text recognition, on your computer, and then converted like any other page. The book is marked so you know its text was machine-read. |
+| **Scanned books** | Pages that are only pictures of text are read by text recognition that ships inside the app and runs on your computer: no setup, no download, no internet. A second model tells text from pictures, formulas, tables and running heads, so a scanned textbook keeps its figures and formulas (as pictures) and loses its page numbers. On a Mac the system’s own recognition is asked as well, and the surer reading wins. Books read this way are marked, and pages the recognition is unsure about are flagged or left as pictures instead of being passed off as text. |
 | **Whole folders** | Drop a folder and every PDF in it and its subfolders is converted. The e-books go into a new folder beside it, laid out the same way. Your PDFs are only read, never changed or moved. |
 | **Honest output** | Every book gets a verdict: good, worth checking, or probably unusable, with the reasons in plain words. Converter notices scans, undecodable or garbled text, words run together or broken into letters, lines that never became paragraphs, missing text, long books without headings, formulas, and pages with drawings it could not carry over. |
 
@@ -154,7 +154,7 @@ text in many physical forms, so the expected result is always known exactly.
 | **Demanding books** | A picture book of 120 plates with captions, pictures in two columns, a report of 24 tables in three line styles, a table broken by the page at every possible row, and a science textbook with numbered sections, formulas, figures, tables, lists, running heads and references. |
 | **Problem detection** | Each kind of trouble is produced on purpose and must be reported, and clean books must come out without a single remark. |
 | **Folders** | Nested folders, hidden files, links, name clashes; the originals must be byte-for-byte untouched afterwards. |
-| **Scanned pages** | A picture of a printed page must come back as its heading and paragraphs through the system's text recognition (macOS); with a stand-in recogniser the same is checked on every system, along with photographs that must stay pictures. |
+| **Scanned pages** | Real recognition on real pictures: a clean page, a scanned textbook page (formula, chart, table, running head, page number), and worn pages (turned, blurred, grainy, JPEG) in German, Japanese and Russian. German must come back with at most 1 % of letters wrong, Japanese 5 %; Russian must be reported as unsure. A stand-in recogniser checks the rules for unsure pages and photographs on every system. |
 | **Real software** | Pages printed to PDF by a Chromium browser in four layouts, with tables, footnotes, and eight languages in their real fonts (Arabic and Hebrew included). |
 
 Every EPUB produced in the tests goes through an independent structural
@@ -172,10 +172,16 @@ cargo test --workspace --no-fail-fast
   rows left alone on a page come out as plain lines. A table without lines
   that shares a page with a second text column is missed.
 - **Formulas** are not reconstructed; their text comes out as ordinary lines.
-- **Scans** are read on macOS only, with the system's own text recognition.
-  On Windows and Linux they are still kept as pictures. Recognised text has
-  no bold or italic, can contain misread words, and pictures on a scanned
-  page are dropped. Crooked or two-page scans are not straightened or split.
+- **Scans** are read by models that ship with the app. Measured on worn
+  test pages: Latin-script languages, Chinese and Japanese come back with
+  0 to 4 % of letters wrong. Russian, Thai and Greek are read by weaker
+  models (15 to 30 % wrong) and such books are flagged as probably unusable.
+  Korean, Arabic, Hindi and other scripts are not read by the models at all:
+  on a Mac the system's recognition takes over (and did them without error
+  in the same test), on Windows and Linux those pages stay pictures.
+  Recognised text has no bold or italic. Tables and formulas on scanned
+  pages are kept as pictures, not rebuilt. Handwriting, crooked pages and
+  two pages on one scan are not handled.
 - **Right-to-left** text follows a simplified version of the Unicode rules:
   numbers and Latin words inside Arabic or Hebrew are handled, deeper
   nesting is not.
@@ -232,9 +238,11 @@ What would make the biggest difference, roughly in order:
 - [x] **Right-to-left scripts and 60 languages**
 - [ ] **Accessibility** — alternative text prompts, page markers and the
       accessibility metadata that EPUB Accessibility 1.1 asks for
-- [x] **Scanned books on macOS** — read with the system's text recognition,
-      on the device
-- [ ] **Scanned books on Windows and Linux**
+- [x] **Scanned books** — text recognition and page layout with bundled
+      models on every system, plus the system's recognition on macOS
+- [ ] **Scanned books: more scripts** — better models for Cyrillic, Greek,
+      Thai, Korean, Arabic and Indic scripts on Windows and Linux
+- [ ] **Scanned tables and formulas** — rebuilt instead of kept as pictures
 - [ ] **Formulas** — keep them crisp as images first, real maths markup later
 - [ ] **More inputs** — DOCX, HTML, Markdown and plain text into the same
       pipeline
@@ -265,6 +273,21 @@ cd app && cargo tauri build
 ```
 
 Installers end up in `target/release/bundle`.
+
+Text recognition for scanned pages needs the models (about 190 MB, not kept
+in git) and a runtime for them:
+
+```bash
+python3 scripts/fetch_models.py --dev-runtime
+```
+
+Every file is pinned to one revision and checked against its SHA-256. The
+runtime this fetches is Microsoft's official ONNX Runtime build, which
+contains Microsoft's usage reporting; Converter switches it off before the
+library is loaded. It is for development and tests only. Releases ship a
+runtime built from source with the reporting code left out (see
+`RELEASE.md`). Without the models everything else works, and the tests that
+need them skip themselves.
 
 ## Project layout
 

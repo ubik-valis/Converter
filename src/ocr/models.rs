@@ -1,0 +1,750 @@
+//! Text recognition with models that ship with the app.
+//!
+//! Two small neural networks do the work: one finds the lines of text on a
+//! picture of a page, the other reads each line. Both are PP-OCR models
+//! (PaddlePaddle, Apache-2.0) and run on this computer through ONNX Runtime.
+//! Nothing is sent anywhere.
+
+use super::{Kind, Line, Page, Recognizer, Region, Word};
+use image::{GrayImage, RgbImage, imageops};
+use ndarray::Array4;
+use ort::session::Session;
+use ort::value::Tensor;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+/// Longest side, in pixels, at which lines are looked for.
+const DETECT_SIDE: u32 = 1536;
+/// Height every line is scaled to before it is read.
+const LINE_HEIGHT: u32 = 48;
+const MAX_LINE_WIDTH: u32 = 3200;
+
+/// Readers for writing systems the main model does not know.
+const SCRIPTS: [&str; 3] = [
+    "cyrillic_PP-OCRv5_mobile_rec",
+    "th_PP-OCRv5_mobile_rec",
+    GREEK,
+];
+const GREEK: &str = "el_PP-OCRv5_mobile_rec";
+
+#[cfg(target_os = "windows")]
+const RUNTIME: &str = "onnxruntime.dll";
+#[cfg(target_os = "macos")]
+const RUNTIME: &str = "libonnxruntime.dylib";
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+const RUNTIME: &str = "libonnxruntime.so";
+
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tell the library where the models are. The first call wins.
+pub fn set_folder(dir: impl Into<PathBuf>) {
+    let _ = FOLDER.set(dir.into());
+}
+
+fn complete(dir: &Path) -> bool {
+    dir.join(RUNTIME).is_file()
+        && dir.join("text-lines").join("inference.onnx").is_file()
+        && dir.join("text").join("inference.onnx").is_file()
+}
+
+/// The folder with the models: the one set by the app, the one named by
+/// `CONVERTER_MODELS`, or `models` next to the program.
+pub fn folder() -> Option<PathBuf> {
+    let mut places: Vec<PathBuf> = Vec::new();
+    if let Some(d) = FOLDER.get() {
+        places.push(d.clone());
+    }
+    if let Some(d) = std::env::var_os("CONVERTER_MODELS") {
+        places.push(d.into());
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        places.push(dir.join("models"));
+        places.push(dir.join("../Resources/models"));
+        places.push(dir.join("../lib/converter/models"));
+    }
+    places.into_iter().find(|d| complete(d))
+}
+
+struct Reader {
+    session: Session,
+    /// Index 0 is "nothing here"; the last entry is the space.
+    chars: Vec<String>,
+}
+
+pub struct Models {
+    dir: PathBuf,
+    lines: Mutex<Session>,
+    text: Mutex<Reader>,
+    /// Tells text from pictures, formulas, tables and running heads.
+    layout: Option<Mutex<Session>>,
+    /// Script readers, loaded when first needed.
+    scripts: Mutex<Vec<(usize, Reader)>>,
+    /// The script reader that won on an earlier page.
+    liked: Mutex<Option<usize>>,
+}
+
+fn start_runtime(dir: &Path) -> Result<(), String> {
+    static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
+    STARTED
+        .get_or_init(|| {
+            // The runtime shipped with the app is built without usage
+            // reporting. Should any other build ever be loaded, this keeps
+            // its reporting off as well.
+            // SAFETY: set once, before the library is loaded and before any
+            // of its threads exist.
+            unsafe { std::env::set_var("ORT_DISABLE_TELEMETRY", "1") };
+            let lib = dir.join(RUNTIME);
+            ort::init_from(&lib)
+                .map_err(|e| e.to_string())?
+                .with_name("converter")
+                .commit();
+            Ok(())
+        })
+        .clone()
+}
+
+fn session(path: &Path) -> Result<Session, String> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().min(4))
+        .unwrap_or(2);
+    Session::builder()
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(threads)
+        .map_err(|e| e.to_string())?
+        .commit_from_file(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The list of characters a reader knows, from the settings file that
+/// comes with it.
+fn characters(yml: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut inside = false;
+    for line in yml.lines() {
+        if line.trim_end() == "  character_dict:" {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some(item) = line.strip_prefix("  - ") else {
+            break;
+        };
+        let item = item.trim_end_matches(['\r', '\n']);
+        let ch = if item.len() >= 2 && item.starts_with('\'') && item.ends_with('\'') {
+            item[1..item.len() - 1].replace("''", "'")
+        } else {
+            item.to_string()
+        };
+        out.push(ch);
+    }
+    out.push(" ".to_string());
+    out
+}
+
+fn reader(dir: &Path) -> Result<Reader, String> {
+    let yml = std::fs::read_to_string(dir.join("inference.yml")).map_err(|e| e.to_string())?;
+    let chars = characters(&yml);
+    if chars.len() < 50 {
+        return Err(format!("{}: no character list", dir.display()));
+    }
+    Ok(Reader {
+        session: session(&dir.join("inference.onnx"))?,
+        chars,
+    })
+}
+
+/// Load the models from a folder.
+pub fn load(dir: &Path) -> Result<Models, String> {
+    start_runtime(dir)?;
+    Ok(Models {
+        dir: dir.to_path_buf(),
+        lines: Mutex::new(session(&dir.join("text-lines").join("inference.onnx"))?),
+        text: Mutex::new(reader(&dir.join("text"))?),
+        layout: {
+            let path = dir.join("layout").join("inference.onnx");
+            if path.is_file() {
+                Some(Mutex::new(session(&path)?))
+            } else {
+                None
+            }
+        },
+        scripts: Mutex::new(Vec::new()),
+        liked: Mutex::new(None),
+    })
+}
+
+/// A line found on the page, in pixels.
+#[derive(Clone, Copy, Debug)]
+struct Found {
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+}
+
+/// One line as read.
+struct Read {
+    /// (character, place along the line from 0 to 1)
+    chars: Vec<(char, f32)>,
+    sure: f32,
+}
+
+fn tensor(img: &RgbImage, w: u32, h: u32, mean: [f32; 3], std: [f32; 3]) -> Array4<f32> {
+    // The models were trained on pictures with blue first.
+    let mut a = Array4::<f32>::zeros((1, 3, h as usize, w as usize));
+    for (x, y, p) in img.enumerate_pixels() {
+        if x >= w || y >= h {
+            continue;
+        }
+        for c in 0..3 {
+            let v = p.0[2 - c] as f32 / 255.0;
+            a[[0, c, y as usize, x as usize]] = (v - mean[c]) / std[c];
+        }
+    }
+    a
+}
+
+impl Models {
+    fn find_lines(&self, img: &RgbImage) -> Result<Vec<Found>, String> {
+        let (w, h) = img.dimensions();
+        let scale = (DETECT_SIDE as f32 / w.max(h) as f32).min(1.0);
+        let round = |v: u32| (((v as f32 * scale / 32.0).round() as u32).max(1)) * 32;
+        let (sw, sh) = (round(w), round(h));
+        let small = imageops::resize(img, sw, sh, imageops::FilterType::CatmullRom);
+        let input = tensor(&small, sw, sh, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]);
+        let mut session = self.lines.lock().map_err(|e| e.to_string())?;
+        let out = session
+            .run(ort::inputs![
+                Tensor::from_array(input).map_err(|e| e.to_string())?
+            ])
+            .map_err(|e| e.to_string())?;
+        let map = out[0]
+            .try_extract_array::<f32>()
+            .map_err(|e| e.to_string())?;
+        let map = map
+            .as_slice()
+            .ok_or_else(|| "unexpected output".to_string())?;
+        let (sw, sh) = (sw as usize, sh as usize);
+        if map.len() != sw * sh {
+            return Err("unexpected output size".into());
+        }
+
+        // Every connected patch of "text here" is one line.
+        let mut seen = vec![false; sw * sh];
+        let mut found = Vec::new();
+        let mut stack = Vec::new();
+        for start in 0..sw * sh {
+            if seen[start] || map[start] <= 0.2 {
+                continue;
+            }
+            seen[start] = true;
+            stack.push(start);
+            let (mut x0, mut y0, mut x1, mut y1) = (sw, sh, 0usize, 0usize);
+            let (mut sum, mut n) = (0.0f32, 0usize);
+            while let Some(i) = stack.pop() {
+                let (x, y) = (i % sw, i / sw);
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+                sum += map[i];
+                n += 1;
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= sw as i32 || ny >= sh as i32 {
+                        continue;
+                    }
+                    let j = ny as usize * sw + nx as usize;
+                    if !seen[j] && map[j] > 0.2 {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
+            if bw < 3.0 || bh < 3.0 || sum / (n as f32) < 0.45 {
+                continue;
+            }
+            // The patch is the shrunken core of the line; grow it back.
+            let grow = bw * bh * 1.4 / (2.0 * (bw + bh));
+            let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
+            let px0 = ((x0 as f32 - grow) * fx).floor().max(0.0) as u32;
+            let py0 = ((y0 as f32 - grow) * fy).floor().max(0.0) as u32;
+            let px1 = (((x1 + 1) as f32 + grow) * fx).ceil().min(w as f32) as u32;
+            let py1 = (((y1 + 1) as f32 + grow) * fy).ceil().min(h as f32) as u32;
+            if px1 > px0 + 2 && py1 > py0 + 2 {
+                found.push(Found {
+                    x0: px0,
+                    y0: py0,
+                    x1: px1,
+                    y1: py1,
+                });
+            }
+        }
+        found.sort_by(|a, b| (a.y0, a.x0).cmp(&(b.y0, b.x0)));
+        Ok(found)
+    }
+
+    /// The parts of the page that are not running text (PP-DocLayoutV4).
+    ///
+    /// Also returns the places the model calls text of some kind, as
+    /// (x0, y0, x1, y1).
+    fn regions(&self, img: &RgbImage) -> Result<(Vec<Region>, Vec<[f32; 4]>), String> {
+        let Some(layout) = &self.layout else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        const SIDE: u32 = 800;
+        let (w, h) = img.dimensions();
+        let small = imageops::resize(img, SIDE, SIDE, imageops::FilterType::CatmullRom);
+        let mut input = Array4::<f32>::zeros((1, 3, SIDE as usize, SIDE as usize));
+        for (x, y, p) in small.enumerate_pixels() {
+            for c in 0..3 {
+                input[[0, c, y as usize, x as usize]] = p.0[c] as f32 / 255.0;
+            }
+        }
+        let shape = ndarray::arr2(&[[SIDE as f32, SIDE as f32]]);
+        let scale = ndarray::arr2(&[[SIDE as f32 / h as f32, SIDE as f32 / w as f32]]);
+        let t = |e: ort::Error| e.to_string();
+        let mut session = layout.lock().map_err(|e| e.to_string())?;
+        let out = session
+            .run(ort::inputs![
+                "im_shape" => Tensor::from_array(shape).map_err(t)?,
+                "image" => Tensor::from_array(input).map_err(t)?,
+                "scale_factor" => Tensor::from_array(scale).map_err(t)?
+            ])
+            .map_err(t)?;
+        let boxes = out[0].try_extract_array::<f32>().map_err(t)?;
+        if boxes.ndim() != 2 || boxes.shape()[1] != 10 {
+            return Err("unexpected layout output".into());
+        }
+        let mut regions = Vec::new();
+        let mut text = Vec::new();
+        for row in boxes.rows() {
+            // class, sureness, then the four corners.
+            if row[1] < 0.5 {
+                continue;
+            }
+            let kind = match row[0] as i32 {
+                3 | 9 | 13 | 14 | 20 => Some(Kind::Picture),
+                5 => Some(Kind::Formula),
+                // The number of a formula goes with the formula.
+                11 => Some(Kind::Formula),
+                21 => Some(Kind::Table),
+                8 | 12 | 16 => Some(Kind::Furniture),
+                6 | 17 => Some(Kind::Heading),
+                // A formula inside a sentence is read with the sentence.
+                15 => continue,
+                _ => None,
+            };
+            let xs = [row[2], row[4], row[6], row[8]];
+            let ys = [row[3], row[5], row[7], row[9]];
+            let lo = |v: &[f32; 4]| v.iter().copied().fold(f32::MAX, f32::min);
+            let hi = |v: &[f32; 4]| v.iter().copied().fold(f32::MIN, f32::max);
+            let (x0, y0, x1, y1) = (
+                (lo(&xs) / w as f32).clamp(0.0, 1.0),
+                (lo(&ys) / h as f32).clamp(0.0, 1.0),
+                (hi(&xs) / w as f32).clamp(0.0, 1.0),
+                (hi(&ys) / h as f32).clamp(0.0, 1.0),
+            );
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            match kind {
+                Some(kind) => {
+                    if kind == Kind::Heading {
+                        text.push([x0, y0, x1, y1]);
+                    }
+                    regions.push(Region {
+                        kind,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                    });
+                }
+                None => text.push([x0, y0, x1, y1]),
+            }
+        }
+        // A formula and its number, side by side, are one picture.
+        let mut merged: Vec<Region> = Vec::new();
+        for r in regions {
+            if r.kind == Kind::Formula {
+                if let Some(m) = merged.iter_mut().find(|m| {
+                    m.kind == Kind::Formula
+                        && m.y0.max(r.y0) < m.y1.min(r.y1)
+                        && (m.x1 < r.x0 || r.x1 < m.x0)
+                }) {
+                    m.x0 = m.x0.min(r.x0);
+                    m.x1 = m.x1.max(r.x1);
+                    m.y0 = m.y0.min(r.y0);
+                    m.y1 = m.y1.max(r.y1);
+                    continue;
+                }
+            }
+            merged.push(r);
+        }
+        // A picture inside a table or another picture is part of it.
+        let inside = |a: &Region, b: &Region| {
+            a.x0 >= b.x0 - 0.01 && a.x1 <= b.x1 + 0.01 && a.y0 >= b.y0 - 0.01 && a.y1 <= b.y1 + 0.01
+        };
+        let cut = |r: &Region| matches!(r.kind, Kind::Picture | Kind::Formula | Kind::Table);
+        let all = merged.clone();
+        merged.retain(|r| {
+            !all.iter().any(|o| {
+                o != r
+                    && cut(o)
+                    && inside(r, o)
+                    && !(inside(o, r) && (o.x0, o.y0, o.x1) >= (r.x0, r.y0, r.x1))
+            })
+        });
+        Ok((merged, text))
+    }
+
+    /// Read lines, a handful at a time.
+    fn read(reader: &mut Reader, img: &RgbImage, lines: &[Found]) -> Result<Vec<Read>, String> {
+        let mut order: Vec<usize> = (0..lines.len()).collect();
+        let width = |f: &Found| {
+            let (w, h) = ((f.x1 - f.x0) as f32, (f.y1 - f.y0) as f32);
+            ((w * LINE_HEIGHT as f32 / h).round() as u32).clamp(16, MAX_LINE_WIDTH)
+        };
+        order.sort_by_key(|&i| width(&lines[i]));
+        let mut out: Vec<Option<Read>> = (0..lines.len()).map(|_| None).collect();
+        for group in order.chunks(8) {
+            let widest = group.iter().map(|&i| width(&lines[i])).max().unwrap_or(16);
+            let mut input =
+                Array4::<f32>::zeros((group.len(), 3, LINE_HEIGHT as usize, widest as usize));
+            for (n, &i) in group.iter().enumerate() {
+                let f = &lines[i];
+                let crop = imageops::crop_imm(img, f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0).to_image();
+                let w = width(f);
+                let line =
+                    imageops::resize(&crop, w, LINE_HEIGHT, imageops::FilterType::CatmullRom);
+                for (x, y, p) in line.enumerate_pixels() {
+                    for c in 0..3 {
+                        input[[n, c, y as usize, x as usize]] = p.0[2 - c] as f32 / 127.5 - 1.0;
+                    }
+                }
+            }
+            let result = reader
+                .session
+                .run(ort::inputs![
+                    Tensor::from_array(input).map_err(|e| e.to_string())?
+                ])
+                .map_err(|e| e.to_string())?;
+            let probs = result[0]
+                .try_extract_array::<f32>()
+                .map_err(|e| e.to_string())?;
+            let shape = probs.shape().to_vec();
+            if shape.len() != 3 || shape[0] != group.len() {
+                return Err("unexpected output".into());
+            }
+            let (steps, classes) = (shape[1], shape[2]);
+            let flat = probs
+                .as_slice()
+                .ok_or_else(|| "unexpected output".to_string())?;
+            for (n, &i) in group.iter().enumerate() {
+                let own = width(&lines[i]) as f32 / widest as f32;
+                let mut chars = Vec::new();
+                let (mut sum, mut count) = (0.0f32, 0usize);
+                let mut last = 0usize;
+                for t in 0..steps {
+                    let row = &flat[(n * steps + t) * classes..(n * steps + t + 1) * classes];
+                    let (mut best, mut p) = (0usize, f32::MIN);
+                    for (k, &v) in row.iter().enumerate() {
+                        if v > p {
+                            best = k;
+                            p = v;
+                        }
+                    }
+                    if best != 0 && best != last {
+                        let at = ((t as f32 + 0.5) / steps as f32 / own).min(1.0);
+                        if let Some(s) = reader.chars.get(best) {
+                            for ch in s.chars() {
+                                chars.push((ch, at));
+                            }
+                        }
+                        sum += p;
+                        count += 1;
+                    }
+                    last = best;
+                }
+                out[i] = Some(Read {
+                    chars,
+                    sure: if count == 0 { 0.0 } else { sum / count as f32 },
+                });
+            }
+        }
+        Ok(out.into_iter().flatten().collect())
+    }
+
+    /// How sure a reading is, from 0 to 1. Long lines weigh more, and a
+    /// line that was found but could not be read counts as not sure at all.
+    fn sure(found: &[Found], reads: &[Read]) -> f32 {
+        let (mut sum, mut all) = (0.0f32, 0.0f32);
+        for (f, r) in found.iter().zip(reads) {
+            let w = (f.x1 - f.x0) as f32;
+            all += w;
+            if r.chars.iter().any(|(c, _)| c.is_alphanumeric()) {
+                sum += w * r.sure;
+            }
+        }
+        if all > 0.0 { sum / all } else { 0.0 }
+    }
+
+    fn with_script<T>(
+        &self,
+        which: usize,
+        f: impl FnOnce(&mut Reader) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut loaded = self.scripts.lock().map_err(|e| e.to_string())?;
+        if !loaded.iter().any(|(k, _)| *k == which) {
+            let r = reader(&self.dir.join(SCRIPTS[which]))?;
+            loaded.push((which, r));
+        }
+        let (_, r) = loaded
+            .iter_mut()
+            .find(|(k, _)| *k == which)
+            .expect("just loaded");
+        f(r)
+    }
+}
+
+/// Where the ink of a line starts and ends, top to bottom, as fractions of
+/// the crop. The box round a line has air above and below.
+fn ink(gray: &GrayImage) -> (f32, f32) {
+    let (w, h) = gray.dimensions();
+    let (mut lo, mut hi) = (255u8, 0u8);
+    for p in gray.pixels() {
+        lo = lo.min(p.0[0]);
+        hi = hi.max(p.0[0]);
+    }
+    if hi - lo < 40 || h < 4 {
+        return (0.0, 1.0);
+    }
+    let mid = lo as u32 + (hi - lo) as u32 / 2;
+    let dark = gray.pixels().filter(|p| (p.0[0] as u32) < mid).count();
+    // Ink is whichever there is less of.
+    let ink_is_dark = dark * 2 < (w * h) as usize;
+    let need = ((w as f32 * 0.02) as usize).max(2);
+    let rows: Vec<bool> = (0..h)
+        .map(|y| {
+            (0..w)
+                .filter(|&x| ((gray.get_pixel(x, y).0[0] as u32) < mid) == ink_is_dark)
+                .count()
+                >= need
+        })
+        .collect();
+    let first = rows.iter().position(|&r| r).unwrap_or(0);
+    let last = rows.iter().rposition(|&r| r).unwrap_or(h as usize - 1);
+    if last <= first {
+        return (0.0, 1.0);
+    }
+    (first as f32 / h as f32, (last + 1) as f32 / h as f32)
+}
+
+impl Recognizer for Models {
+    fn recognize(&self, image: &[u8]) -> Result<Page, String> {
+        let img = image::load_from_memory(image)
+            .map_err(|e| e.to_string())?
+            .to_rgb8();
+        let (w, h) = img.dimensions();
+        if w < 32 || h < 32 {
+            return Ok(Page::default());
+        }
+        let (mut regions, text) = self.regions(&img)?;
+        let mut found = self.find_lines(&img)?;
+
+        // A few words right beside a picture that the layout does not
+        // call text are its labels: the names of the axes, a legend. They
+        // belong in the picture.
+        if !regions.is_empty() {
+            let frac = |f: &Found| {
+                [
+                    f.x0 as f32 / w as f32,
+                    f.y0 as f32 / h as f32,
+                    f.x1 as f32 / w as f32,
+                    f.y1 as f32 / h as f32,
+                ]
+            };
+            let mid_in = |b: &[f32; 4], r: &[f32; 4]| {
+                let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+                x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]
+            };
+            for f in &found {
+                let b = frac(f);
+                if text.iter().any(|t| mid_in(&b, t))
+                    || regions
+                        .iter()
+                        .any(|r| mid_in(&b, &[r.x0, r.y0, r.x1, r.y1]))
+                {
+                    continue;
+                }
+                let near = 0.03;
+                if let Some(r) = regions.iter_mut().find(|r| {
+                    r.kind == Kind::Picture
+                        && b[2] > r.x0 - near
+                        && b[0] < r.x1 + near
+                        && b[3] > r.y0 - near
+                        && b[1] < r.y1 + near
+                }) {
+                    r.x0 = r.x0.min(b[0]);
+                    r.y0 = r.y0.min(b[1]);
+                    r.x1 = r.x1.max(b[2]);
+                    r.y1 = r.y1.max(b[3]);
+                }
+            }
+        }
+
+        // Words in pictures, formulas, tables and running heads are not
+        // read: they stay in the picture, or are left out.
+        found = found
+            .into_iter()
+            .filter(|f| {
+                let (x, y) = (
+                    (f.x0 + f.x1) as f32 / 2.0 / w as f32,
+                    (f.y0 + f.y1) as f32 / 2.0 / h as f32,
+                );
+                !regions.iter().any(|r| {
+                    r.kind != Kind::Heading && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1
+                })
+            })
+            .collect();
+        if found.is_empty() {
+            return Ok(Page {
+                regions,
+                ..Page::default()
+            });
+        }
+        let mut reads = {
+            let mut text = self.text.lock().map_err(|e| e.to_string())?;
+            Self::read(&mut text, &img, &found)?
+        };
+
+        // Writing the main reader does not know comes out unsure. Let the
+        // script readers try a few long lines and keep the surest.
+        let mut sure = Self::sure(&found, &reads);
+
+        // The main reader knows the Greek letters from formulas, and reads
+        // Greek prose as a confident jumble of them. That is the Greek
+        // reader's job.
+        let (greek, letters) = reads
+            .iter()
+            .flat_map(|r| r.chars.iter())
+            .filter(|(c, _)| c.is_alphabetic())
+            .fold((0usize, 0usize), |(g, n), (c, _)| {
+                (g + ('\u{370}'..='\u{3ff}').contains(c) as usize, n + 1)
+            });
+        let greek_page = letters >= 20 && greek * 10 >= letters * 3;
+        if greek_page {
+            if let Some(k) = SCRIPTS.iter().position(|s| *s == GREEK) {
+                if self.dir.join(GREEK).join("inference.onnx").is_file() {
+                    reads = self.with_script(k, |r| Self::read(r, &img, &found))?;
+                    sure = Self::sure(&found, &reads);
+                }
+            }
+        }
+        if !greek_page && sure < 0.9 && found.len() >= 2 {
+            let mut sample: Vec<Found> = found.clone();
+            sample.sort_by_key(|f| std::cmp::Reverse(f.x1 - f.x0));
+            sample.truncate(6);
+            let base = {
+                let mut text = self.text.lock().map_err(|e| e.to_string())?;
+                Self::sure(&sample, &Self::read(&mut text, &img, &sample)?)
+            };
+            let liked = *self.liked.lock().map_err(|e| e.to_string())?;
+            let mut order: Vec<usize> = (0..SCRIPTS.len()).collect();
+            if let Some(k) = liked {
+                order.retain(|&i| i != k);
+                order.insert(0, k);
+            }
+            let mut best: Option<(usize, f32)> = None;
+            for k in order {
+                if !self.dir.join(SCRIPTS[k]).join("inference.onnx").is_file() {
+                    continue;
+                }
+                let s = self.with_script(k, |r| {
+                    Ok(Self::sure(&sample, &Self::read(r, &img, &sample)?))
+                })?;
+                if s > base + 0.03 && best.is_none_or(|(_, b)| s > b) {
+                    best = Some((k, s));
+                }
+            }
+            if let Some((k, _)) = best {
+                let other = self.with_script(k, |r| Self::read(r, &img, &found))?;
+                let s = Self::sure(&found, &other);
+                if s > sure {
+                    reads = other;
+                    sure = s;
+                    *self.liked.lock().map_err(|e| e.to_string())? = Some(k);
+                }
+            }
+        }
+
+        let mut lines = Vec::new();
+        for (f, r) in found.iter().zip(reads) {
+            if r.chars.iter().all(|(c, _)| c.is_whitespace()) {
+                continue;
+            }
+            let crop = imageops::crop_imm(&img, f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0).to_image();
+            let gray = image::DynamicImage::ImageRgb8(crop).to_luma8();
+            let (a, b) = ink(&gray);
+            let (bw, bh) = ((f.x1 - f.x0) as f32, (f.y1 - f.y0) as f32);
+            let top = (f.y0 as f32 + a * bh) / h as f32;
+            let bottom = (f.y0 as f32 + b * bh) / h as f32;
+
+            // Split into words; a character sits where the reader saw it.
+            let step = if r.chars.len() > 1 {
+                let (first, last) = (r.chars[0].1, r.chars[r.chars.len() - 1].1);
+                ((last - first) / (r.chars.len() - 1) as f32).max(0.002)
+            } else {
+                0.02
+            };
+            let mut words = Vec::new();
+            let mut cur: Option<(String, f32, f32)> = None;
+            for (ch, at) in r.chars {
+                if ch.is_whitespace() {
+                    if let Some(wd) = cur.take() {
+                        words.push(wd);
+                    }
+                    continue;
+                }
+                match cur.as_mut() {
+                    Some(wd) => {
+                        wd.0.push(ch);
+                        wd.2 = at;
+                    }
+                    None => cur = Some((ch.to_string(), at, at)),
+                }
+            }
+            if let Some(wd) = cur.take() {
+                words.push(wd);
+            }
+            let words: Vec<Word> = words
+                .into_iter()
+                .map(|(text, a, b)| Word {
+                    text,
+                    x0: (f.x0 as f32 + ((a - step / 2.0).max(0.0)) * bw) / w as f32,
+                    x1: (f.x0 as f32 + ((b + step / 2.0).min(1.0)) * bw) / w as f32,
+                })
+                .collect();
+            if !words.is_empty() {
+                lines.push(Line {
+                    top,
+                    bottom,
+                    words,
+                    sure: r.sure,
+                });
+            }
+        }
+        Ok(Page {
+            lines,
+            sure,
+            regions,
+        })
+    }
+}
