@@ -47,10 +47,17 @@ pub enum Block {
     Image {
         asset: usize,
     },
+    /// A grid of cells. Every row has the same number of cells.
+    Table {
+        /// The first row holds column headings.
+        header: bool,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
 }
 
 impl Block {
-    /// Plain text of the block; list items and code lines separated by newlines.
+    /// Plain text of the block; list items, code lines and table
+    /// rows separated by newlines, table cells by tabs.
     pub fn text(&self) -> String {
         fn t(i: &[Inline]) -> String {
             i.iter().map(|x| x.text.as_str()).collect()
@@ -60,6 +67,11 @@ impl Block {
             Block::List { items, .. } => items.iter().map(|i| t(i)).collect::<Vec<_>>().join("\n"),
             Block::Code(c) => c.clone(),
             Block::Image { .. } => String::new(),
+            Block::Table { rows, .. } => rows
+                .iter()
+                .map(|r| r.iter().map(|c| t(c)).collect::<Vec<_>>().join("\t"))
+                .collect::<Vec<_>>()
+                .join("\n"),
         }
     }
 }
