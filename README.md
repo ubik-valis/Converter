@@ -154,12 +154,22 @@ cargo test --workspace --no-fail-fast
 
 Always look over a converted book before relying on it.
 
+## Review and fix
+
+No converter guesses right every time, so the app lets you check. Press
+**Review** next to a finished book to read it as an e-reader would show it.
+Click any line to turn it into a heading or back into text, set the title,
+author and language, pick a cover from the book's pictures, then save. The
+contents list follows your headings.
+
+<p align="center"><img src="docs/images/review.png" alt="The review screen: book details and contents on the left, the book text on the right with one heading selected" width="720"></p>
+
 ## Roadmap
 
 What would make the biggest difference, roughly in order:
 
-- [ ] **Preview and fix** — see the result in the app and correct the title,
-      author, cover and heading levels before saving
+- [x] **Review and fix** — see the result in the app and correct the title,
+      author, language, cover and heading levels
 - [ ] **Tables** — detect ruled and aligned tables and write real table markup
 - [ ] **Linked footnotes** — tap a marker, read the note, jump back
 - [ ] **Accessibility** — alternative text prompts, page markers and the
