@@ -384,7 +384,20 @@ fn spanning_heading(atoms: &[Atom], em: f32, gutter: (f32, f32)) -> Option<(f32,
                     })
                 })
             };
+            // Two headings side by side, one at the start of each column,
+            // are not one heading across the page.
+            let (mut crossing, mut left, mut right) = (false, false, false);
+            for a in atoms
+                .iter()
+                .filter(|a| a.top >= top - 0.01 && a.bottom <= bottom + 0.01)
+            {
+                crossing |= a.x0 < gutter.0 && a.x1 > gutter.1;
+                left |= a.x1 <= gutter.0 + 0.01;
+                right |= a.x0 >= gutter.1 - 0.01 && a.x0 - gutter.1 <= em;
+            }
+            let side_by_side = !crossing && left && right;
             large
+                && !side_by_side
                 && clear
                 && placed
                 && has(true, true)

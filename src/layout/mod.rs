@@ -152,7 +152,22 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32, tagged:
         // furniture when the text of its page refers to it.
         let is_note = notes::label_of(&pages[c.page][c.row])
             .is_some_and(|(label, _)| notes::has_marker(&pages[c.page], &label));
-        let repeated = repeats >= 1 && c.size <= 1.05 * body && !is_note;
+        // A row of figures in columns is the first row of a table that
+        // starts the page, not a running head, though with its digits
+        // blanked it looks the same on every page.
+        let row = &pages[c.page][c.row];
+        let wide_gaps = row
+            .gs
+            .windows(2)
+            .filter(|w| w[1].x - w[0].right() > 1.5 * w[0].size)
+            .count();
+        let numbers = c
+            .text
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|n| !n.is_empty())
+            .count();
+        let tabular = wide_gaps >= 2 && numbers >= 3;
+        let repeated = repeats >= 1 && c.size <= 1.05 * body && !is_note && !tabular;
         let page_number = is_page_number(&c.text) && c.isolated && c.size <= 1.05 * body;
         // Small print alone at the very edge of the page is furniture even
         // when nothing repeats, as on a one-page document.
@@ -215,6 +230,17 @@ fn breaks_paragraph(cur: &[PLine], l: &Line, right: f32, ctx: &Ctx) -> bool {
     }
     let short = right - p.x1 > first_word_width(l) + 0.35 * em;
     let ltext = line_text(l);
+    // A list of references: "[7] ..." is followed by "[8] ...".
+    let bracket = |t: &str| -> Option<u32> {
+        let rest = t.strip_prefix('[')?;
+        let (n, after) = rest.split_once(']')?;
+        (n.len() <= 4 && after.starts_with(' ')).then(|| n.parse().ok())?
+    };
+    if let (Some(a), Some(b)) = (bracket(&line_text(&cur[0].line)), bracket(&ltext)) {
+        if b == a + 1 {
+            return true;
+        }
+    }
     if ctx.loose
         && ends_sentence(&line_text(p))
         && !ltext.chars().next().is_some_and(|c| c.is_lowercase())
@@ -808,17 +834,49 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     let mut pres: Vec<Pre> = Vec::new();
     for u in joined {
         match u {
-            Unit::Table { table, page } => pres.push(Pre {
-                kind: Kind::Table(table),
-                inlines: vec![],
-                code: String::new(),
-                page,
-                centered: false,
-                level: 0,
-                id: None,
-                label_len: 0,
-                tag_level: 0,
-            }),
+            Unit::Table { table, page } => {
+                // A table that runs on over the page break is one table.
+                if let Some(Pre {
+                    kind: Kind::Table(prev),
+                    page: prev_page,
+                    ..
+                }) = pres.last()
+                {
+                    let (prev, prev_page) = (*prev, *prev_page);
+                    let (a, b) = (&tables[prev], &tables[table]);
+                    let cols = |t: &table::Found| t.cells.first().map_or(0, |r| r.len());
+                    let same_place = (a.x0 - b.x0).abs() < 0.03 * (a.x1 - a.x0)
+                        && (a.x1 - b.x1).abs() < 0.03 * (a.x1 - a.x0);
+                    let text =
+                        |r: &Vec<Vec<Inline>>| r.iter().map(|c| plain(c)).collect::<Vec<_>>();
+                    // The column headings are often printed again.
+                    let repeated = a.header && text(&a.cells[0]) == text(&b.cells[0]);
+                    if page == prev_page + 1
+                        && cols(a) == cols(b)
+                        && cols(a) > 0
+                        && same_place
+                        && (repeated || !b.header || !a.header)
+                    {
+                        let mut more = tables[table].cells.clone();
+                        if repeated {
+                            more.remove(0);
+                        }
+                        tables[prev].cells.extend(more);
+                        continue;
+                    }
+                }
+                pres.push(Pre {
+                    kind: Kind::Table(table),
+                    inlines: vec![],
+                    code: String::new(),
+                    page,
+                    centered: false,
+                    level: 0,
+                    id: None,
+                    label_len: 0,
+                    tag_level: 0,
+                })
+            }
             Unit::Image { asset, page } => pres.push(Pre {
                 kind: Kind::Image(asset),
                 inlines: vec![],
