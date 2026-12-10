@@ -157,7 +157,17 @@ fn contents_word(lang: &str) -> &'static str {
     }
 }
 
+/// Languages written from right to left.
+fn rtl(lang: &str) -> bool {
+    let primary = lang.split(['-', '_']).next().unwrap_or("");
+    matches!(
+        primary.to_ascii_lowercase().as_str(),
+        "ar" | "he" | "fa" | "ur" | "yi" | "ps" | "sd" | "ug" | "dv" | "ckb"
+    )
+}
+
 fn page(lang: &str, title: &str, body: &str, extra_ns: bool) -> String {
+    let dir = if rtl(lang) { " dir=\"rtl\"" } else { "" };
     let ns = if extra_ns {
         " xmlns:epub=\"http://www.idpf.org/2007/ops\""
     } else {
@@ -165,7 +175,7 @@ fn page(lang: &str, title: &str, body: &str, extra_ns: bool) -> String {
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
-         <html xmlns=\"http://www.w3.org/1999/xhtml\"{ns} lang=\"{l}\" xml:lang=\"{l}\">\n\
+         <html xmlns=\"http://www.w3.org/1999/xhtml\"{ns} lang=\"{l}\" xml:lang=\"{l}\"{dir}>\n\
          <head>\n<meta charset=\"utf-8\"/>\n<title>{t}</title>\n\
          <link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/>\n</head>\n\
          <body>\n{body}</body>\n</html>\n",
@@ -587,8 +597,13 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\" xml:lang=\"{l}\">\n\
          <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n{meta}</metadata>\n\
-         <manifest>\n{manifest}</manifest>\n<spine toc=\"ncx\">\n{spine}</spine>\n</package>\n",
-        l = esc(lang)
+         <manifest>\n{manifest}</manifest>\n<spine toc=\"ncx\"{ppd}>\n{spine}</spine>\n</package>\n",
+        l = esc(lang),
+        ppd = if rtl(lang) {
+            " page-progression-direction=\"rtl\""
+        } else {
+            ""
+        }
     );
 
     let mut zip = ZipWriter::new();

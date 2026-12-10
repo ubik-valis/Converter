@@ -359,6 +359,12 @@ fn aligned(rows: &mut Vec<Line>, rules: &[Rule], used: &[bool], body: f32) -> Ve
             });
             match crossing {
                 Some(k) if k > i => j = k - 1,
+                // The first row itself does not fit the columns: rows far
+                // below (a numbered list, say) may have blurred them. Try
+                // again with a shorter run.
+                Some(_) if j > i => j -= 1,
+                // Everything has run into a single column: the same.
+                None if cols.len() < 2 && j > i => j -= 1,
                 _ => break,
             }
         }

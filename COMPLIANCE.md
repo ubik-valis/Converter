@@ -76,3 +76,21 @@ texts, licences or third-party rights. Newest first.
 - **Decision:** known limitations are documented in `README.md` and in the
   app's About window; the app reports what it could not convert instead of
   failing silently.
+
+## 2026-12-10 · Folder conversion
+- **Change:** the app and the command line can convert every PDF below a
+  folder the user picks or drops.
+- **Rule:** DSGVO data minimisation, local-first (CLAUDE.md §3); ProdHaftG.
+- **Decision:** the folder is only read. Nothing is sent anywhere, no file
+  list is stored, links out of the folder are not followed, hidden entries
+  are skipped. PDFs are never modified, moved or deleted; e-books are
+  written to a separate folder and never overwrite an existing file. The
+  app needs no new permission (the existing file dialog now also offers
+  folders).
+
+## 2026-12-10 · Problem detection
+- **Change:** every conversion ends with a verdict (good / check / poor) and
+  plain-language reasons.
+- **Rule:** ProdHaftG (document known limitations); EU AI Act Art. 50.
+- **Decision:** the checks are fixed rules over the converted text (counts
+  and thresholds); no machine-learning model, nothing leaves the device.

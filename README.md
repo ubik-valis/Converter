@@ -58,8 +58,9 @@ It works out what the page *means*, not just where the letters sit.
 | **Tables** | Tables come out as real tables, whether they are drawn with a full grid, with lines above and below only, or with no lines at all. Cells that wrap over several lines stay one cell. |
 | **Formatting** | Bold, italic and monospaced text survive. |
 | **Pictures** | Images stay where they belong. Page backgrounds and logos repeated on every page are dropped; a full-page first image becomes the cover. |
-| **Languages** | Latin, Greek, Cyrillic, Chinese and Japanese text; the book's language is detected for correct hyphenation on the reader. |
-| **Honest output** | When something can't be converted well (a scan, undecodable text), the app says so instead of failing silently. |
+| **Languages** | Every major writing system: Latin with all its accents, Cyrillic, Greek, Armenian, Georgian, Arabic, Hebrew, Persian and Urdu (right to left, put back into reading order), the scripts of India, Thai, Lao, Khmer, Burmese, Tibetan, Amharic, Korean, Japanese and Chinese. About 60 languages are recognised, so the reader hyphenates and reads aloud correctly. |
+| **Whole folders** | Drop a folder and every PDF in it and its subfolders is converted. The e-books go into a new folder beside it, laid out the same way. Your PDFs are only read, never changed or moved. |
+| **Honest output** | Every book gets a verdict: good, worth checking, or probably unusable, with the reasons in plain words. Converter notices scans, undecodable or garbled text, words run together or broken into letters, lines that never became paragraphs, missing text, long books without headings, formulas, and pages with drawings it could not carry over. |
 
 The result is a standard EPUB 3 file that also opens on older EPUB 2 readers.
 For Kindle, send it with Amazon's *Send to Kindle*, which accepts EPUB.
@@ -79,8 +80,13 @@ For Kindle, send it with Amazon's *Send to Kindle*, which accepts EPUB.
 
 ## Use
 
-**The app** — open it and drop PDFs on the window. Each e-book is saved next
-to its PDF, or in a folder you choose. Existing files are never overwritten.
+**The app** — open it and drop PDFs or whole folders on the window, or use
+*Choose a folder…*. Each e-book is saved next to its PDF, or in a folder you
+choose. A folder's e-books go into a new folder beside it, named after it
+with "(EPUB)" added and laid out like the original. Existing files are never
+overwritten and your PDFs are never changed. The list shows how far the
+batch is, marks the books that deserve a second look and can show only
+those.
 
 **The command line**
 
@@ -91,6 +97,12 @@ converter book.pdf
 ```bash
 converter book.pdf -o out.epub --title "My Book" --author "A. Writer" --language de
 ```
+
+```bash
+converter ~/Documents/Papers
+```
+
+converts every PDF below the folder into `~/Documents/Papers (EPUB)`.
 
 ## Private by design
 
@@ -137,7 +149,11 @@ text in many physical forms, so the expected result is always known exactly.
 | **Footnotes** | Raised, dotted and plain markers, symbols such as * and †, numbering that restarts on every page, notes under one of two columns, a paragraph that runs on past the notes, and small print or exponents that must *not* become notes. |
 | **Tables** | Grids, row lines only, no lines, wrapped and empty cells, tables inside a column, and things that must *not* become tables (framed pages, separator lines, prose in columns). |
 | **Robustness** | Files that are not PDFs, truncated files, 240 randomly damaged files, pathological structures, protected files. Converter may refuse; it must never crash, hang or write a broken book. |
-| **Real software** | Pages printed to PDF by a Chromium browser in four layouts. |
+| **Languages** | 56 languages, at least one for every major writing system, must come back letter for letter and with the right language code; right-to-left text with numbers and brackets in it; a quoted Hebrew phrase inside English; accents stored as separate marks. |
+| **Demanding books** | A picture book of 120 plates with captions, pictures in two columns, a report of 24 tables in three line styles, a table broken by the page at every possible row, and a science textbook with numbered sections, formulas, figures, tables, lists, running heads and references. |
+| **Problem detection** | Each kind of trouble is produced on purpose and must be reported, and clean books must come out without a single remark. |
+| **Folders** | Nested folders, hidden files, links, name clashes; the originals must be byte-for-byte untouched afterwards. |
+| **Real software** | Pages printed to PDF by a Chromium browser in four layouts, with tables, footnotes, and eight languages in their real fonts (Arabic and Hebrew included). |
 
 Every EPUB produced in the tests goes through an independent structural
 validator (`tests/common/epubcheck.rs`).
@@ -148,13 +164,29 @@ cargo test --workspace --no-fail-fast
 
 ## What it does not do yet
 
-- **Tables** with merged cells lose the merging, a table that runs over a
-  page break becomes two, and a table without lines needs three columns to
-  be recognised (two when lines are drawn above and below it). A table
-  without lines that shares a page with a second text column is missed.
+- **Tables** with merged cells lose the merging, and a table without lines
+  needs three columns to be recognised (two when lines are drawn above and
+  below it). A table that runs over a page break is joined, but one or two
+  rows left alone on a page come out as plain lines. A table without lines
+  that shares a page with a second text column is missed.
 - **Formulas** are not reconstructed; their text comes out as ordinary lines.
 - **Scans** without a text layer are kept as pictures; there is no OCR.
-- **Right-to-left** scripts are not reordered.
+- **Right-to-left** text follows a simplified version of the Unicode rules:
+  numbers and Latin words inside Arabic or Hebrew are handled, deeper
+  nesting is not.
+- **No test can cover every human language.** The suite has one sample for
+  each major script and for the languages most books are printed in.
+  Languages that share a script and most of their small words (Hindi,
+  Marathi and Nepali; Bosnian and Croatian) get the code of the most
+  widely printed one, and for some the language is left undetermined.
+- **Korean, Thai and other text broken inside words** at line ends is joined
+  with a space (Korean) or without one (Thai, Chinese, Japanese); where the
+  PDF broke a Korean word in the middle, a space appears inside it.
+- **Some Chinese and Japanese characters** in PDFs printed from a browser on
+  a Mac are described by the font in a way the PDF library misreads. The
+  book is then marked "check" with the note that characters are garbled.
+- **Drawings** made of lines and shapes (charts, diagrams) are not carried
+  over; the pages they are on are named in the book's notes.
 - **Footnotes** are linked when the note stands at the foot of the page its
   marker is on. Notes collected at the end of a chapter or book stay
   ordinary text, a note that continues on the next page is cut in two, and
@@ -190,6 +222,9 @@ What would make the biggest difference, roughly in order:
 - [x] **Tables** — ruled and aligned tables become real table markup
 - [x] **Linked footnotes** — tap a marker, read the note, jump back
 - [x] **Tagged PDFs** — follow the PDF's own structure where it has one
+- [x] **Whole folders** — drop a folder, get a folder of e-books back
+- [x] **Problem detection** — a verdict and plain reasons for every book
+- [x] **Right-to-left scripts and 60 languages**
 - [ ] **Accessibility** — alternative text prompts, page markers and the
       accessibility metadata that EPUB Accessibility 1.1 asks for
 - [ ] **Scanned books** — optional on-device text recognition
@@ -230,6 +265,8 @@ Installers end up in `target/release/bundle`.
 src/pdf.rs        reading the PDF
 src/layout/       page geometry, reading order, paragraphs, headings, lists
 src/ir.rs         the format-neutral document in between
+src/quality.rs    the check that says which books need a second look
+src/batch.rs      finding PDFs in folders and placing the e-books
 src/epub.rs       EPUB writer
 src/main.rs       command-line tool
 app/              desktop app (Rust backend, HTML/CSS interface in app/ui)

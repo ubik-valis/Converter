@@ -5,6 +5,7 @@
 //! classification, table of contents.
 
 pub mod geometry;
+mod lang;
 mod notes;
 mod table;
 pub mod text;
@@ -12,6 +13,7 @@ pub mod text;
 use crate::Options;
 use crate::ir::{Asset, Block, Document, Inline, Note, TocEntry};
 use crate::pdf::{RawDoc, RawOutline, RawPage, Role};
+use crate::quality::{self, Facts, Issue};
 use geometry::{Atom, AtomKind, Item, Line, Region, atoms_of, regions, rows};
 use std::collections::HashMap;
 use text::{
@@ -150,7 +152,22 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32, tagged:
         // furniture when the text of its page refers to it.
         let is_note = notes::label_of(&pages[c.page][c.row])
             .is_some_and(|(label, _)| notes::has_marker(&pages[c.page], &label));
-        let repeated = repeats >= 1 && c.size <= 1.05 * body && !is_note;
+        // A row of figures in columns is the first row of a table that
+        // starts the page, not a running head, though with its digits
+        // blanked it looks the same on every page.
+        let row = &pages[c.page][c.row];
+        let wide_gaps = row
+            .gs
+            .windows(2)
+            .filter(|w| w[1].x - w[0].right() > 1.5 * w[0].size)
+            .count();
+        let numbers = c
+            .text
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|n| !n.is_empty())
+            .count();
+        let tabular = wide_gaps >= 2 && numbers >= 3;
+        let repeated = repeats >= 1 && c.size <= 1.05 * body && !is_note && !tabular;
         let page_number = is_page_number(&c.text) && c.isolated && c.size <= 1.05 * body;
         // Small print alone at the very edge of the page is furniture even
         // when nothing repeats, as on a one-page document.
@@ -213,6 +230,17 @@ fn breaks_paragraph(cur: &[PLine], l: &Line, right: f32, ctx: &Ctx) -> bool {
     }
     let short = right - p.x1 > first_word_width(l) + 0.35 * em;
     let ltext = line_text(l);
+    // A list of references: "[7] ..." is followed by "[8] ...".
+    let bracket = |t: &str| -> Option<u32> {
+        let rest = t.strip_prefix('[')?;
+        let (n, after) = rest.split_once(']')?;
+        (n.len() <= 4 && after.starts_with(' ')).then(|| n.parse().ok())?
+    };
+    if let (Some(a), Some(b)) = (bracket(&line_text(&cur[0].line)), bracket(&ltext)) {
+        if b == a + 1 {
+            return true;
+        }
+    }
     if ctx.loose
         && ends_sentence(&line_text(p))
         && !ltext.chars().next().is_some_and(|c| c.is_lowercase())
@@ -474,76 +502,6 @@ fn code_text(p: &Para, ctx: &Ctx) -> String {
     out
 }
 
-fn guess_language(text: &str) -> Option<&'static str> {
-    const LANGS: &[(&str, &[&str])] = &[
-        (
-            "en",
-            &[
-                "the", "and", "of", "to", "that", "is", "was", "with", "for", "this",
-            ],
-        ),
-        (
-            "de",
-            &[
-                "der", "die", "und", "das", "nicht", "ist", "mit", "den", "ein", "auch",
-            ],
-        ),
-        (
-            "fr",
-            &[
-                "le", "les", "et", "des", "est", "une", "dans", "que", "pour", "pas",
-            ],
-        ),
-        (
-            "es",
-            &[
-                "el", "los", "las", "que", "una", "por", "con", "para", "del", "como",
-            ],
-        ),
-        (
-            "it",
-            &[
-                "il", "che", "di", "per", "non", "una", "sono", "con", "della", "anche",
-            ],
-        ),
-        (
-            "nl",
-            &[
-                "het", "een", "van", "dat", "niet", "zijn", "voor", "met", "ook", "maar",
-            ],
-        ),
-        (
-            "pt",
-            &[
-                "os", "que", "uma", "para", "com", "por", "mais", "como", "dos", "foi",
-            ],
-        ),
-    ];
-    let mut scores = vec![0usize; LANGS.len()];
-    let mut total = 0usize;
-    for w in text
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty())
-        .take(20_000)
-    {
-        total += 1;
-        let w = w.to_lowercase();
-        for (i, (_, words)) in LANGS.iter().enumerate() {
-            if words.contains(&w.as_str()) {
-                scores[i] += 1;
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..LANGS.len()).collect();
-    order.sort_by(|a, b| scores[*b].cmp(&scores[*a]));
-    let (best, second) = (scores[order[0]], scores[order[1]]);
-    if total >= 40 && best * 20 >= total && best * 2 >= second * 3 {
-        Some(LANGS[order[0]].0)
-    } else {
-        None
-    }
-}
-
 fn fnv(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data {
@@ -571,8 +529,70 @@ fn clean_title(t: &str) -> Option<String> {
 }
 
 /// Turn the raw page model into a document.
-pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
-    let mut warnings = raw.warnings.clone();
+/// Turn a page written right to left into its mirror image, so that
+/// everything after this reads it from the left like any other page:
+/// lines start at the left margin, paragraphs are ragged on the right,
+/// the first table column is on the left.
+fn mirror_rtl(raw: &mut RawDoc) {
+    for page in &mut raw.pages {
+        let letters = page.glyphs.iter().filter(|g| g.ch.is_alphabetic()).count();
+        let rtl = page.glyphs.iter().filter(|g| lang::is_rtl(g.ch)).count();
+        if rtl * 2 <= letters {
+            continue;
+        }
+        let w = page.width;
+        page.mirrored = true;
+        // A ligature (lam with alef, most of all) is one drawn shape that
+        // stands for two letters. They arrive in reading order, sharing
+        // the shape's width half and half, while all else is in drawing
+        // order: swap them so the flip below puts them right.
+        for i in 1..page.glyphs.len() {
+            let (a, b) = (&page.glyphs[i - 1], &page.glyphs[i]);
+            if a.ch == '\u{644}'
+                && "\u{627}\u{623}\u{625}\u{622}\u{645}\u{62d}\u{62c}\u{62e}\u{64a}\u{649}\u{647}"
+                    .contains(b.ch)
+                && a.w > 0.0
+                && (a.w - b.w).abs() < 0.002
+                && (a.x + a.w - b.x).abs() < 0.02
+                && (a.base - b.base).abs() < 0.01
+                // In a font whose letters are all one width this proves
+                // nothing: the neighbours on the line must differ.
+                && {
+                    let near = |k: Option<usize>| {
+                        k.and_then(|k| page.glyphs.get(k))
+                            .filter(|n| (n.base - a.base).abs() < 0.01)
+                            .map(|n| (n.w - a.w).abs() > 0.002)
+                    };
+                    let (before, after) = (near(i.checked_sub(2)), near(Some(i + 1)));
+                    (before.is_some() || after.is_some())
+                        && before.unwrap_or(true)
+                        && after.unwrap_or(true)
+                }
+            {
+                let (ca, cb) = (a.ch, b.ch);
+                page.glyphs[i - 1].ch = cb;
+                page.glyphs[i].ch = ca;
+            }
+        }
+        for g in &mut page.glyphs {
+            g.x = w - g.x - g.w.max(0.0);
+        }
+        for i in &mut page.images {
+            i.x = w - i.x - i.w;
+        }
+        for r in &mut page.rules {
+            (r.x0, r.x1) = (w - r.x1, w - r.x0);
+        }
+    }
+}
+
+pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
+    mirror_rtl(&mut raw);
+    let mut warnings: Vec<Issue> = raw
+        .warnings
+        .iter()
+        .map(|w| Issue::check("pdf", w.clone()))
+        .collect();
     let n_pages = raw.pages.len();
 
     // --- rows, body font ---------------------------------------------------
@@ -589,15 +609,12 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         .fold((0usize, 0usize), |(m, a), g| (m + g.mono as usize, a + 1));
     let body_mono = all_n > 0 && mono_n * 10 > all_n * 6;
 
-    let (mut bad, mut total_chars, mut rtl) = (0usize, 0usize, 0usize);
+    let (mut bad, mut total_chars) = (0usize, 0usize);
     for g in page_rows.iter().flatten().flat_map(|r| r.gs.iter()) {
         total_chars += 1;
         let c = g.ch as u32;
         if g.ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000 {
             bad += 1;
-        }
-        if (0x590..=0x8ff).contains(&c) || (0xfb1d..=0xfdff).contains(&c) {
-            rtl += 1;
         }
     }
 
@@ -626,6 +643,12 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     let para_tags = long_blocks * 10 >= text_blocks.max(1);
 
     remove_furniture(&mut page_rows, &raw.pages, body, !roles.is_empty());
+    let source_letters = page_rows
+        .iter()
+        .flatten()
+        .flat_map(|r| r.gs.iter())
+        .filter(|g| g.ch.is_alphanumeric())
+        .count();
 
     // --- images ------------------------------------------------------------
     let mut assets: Vec<Asset> = Vec::new();
@@ -686,6 +709,15 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         }
         page_tables.push(here);
     }
+    // Pages whose drawn shapes are explained neither by a table (cell
+    // shading) nor by being a handful of boxes and backgrounds.
+    let drawing_pages: Vec<usize> = raw
+        .pages
+        .iter()
+        .enumerate()
+        .filter(|(pi, p)| p.shapes >= 40 && page_tables[*pi].is_empty())
+        .map(|(pi, _)| pi + 1)
+        .collect();
 
     // --- regions -----------------------------------------------------------
     let mut page_regions: Vec<Vec<Region>> = Vec::new();
@@ -802,17 +834,49 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     let mut pres: Vec<Pre> = Vec::new();
     for u in joined {
         match u {
-            Unit::Table { table, page } => pres.push(Pre {
-                kind: Kind::Table(table),
-                inlines: vec![],
-                code: String::new(),
-                page,
-                centered: false,
-                level: 0,
-                id: None,
-                label_len: 0,
-                tag_level: 0,
-            }),
+            Unit::Table { table, page } => {
+                // A table that runs on over the page break is one table.
+                if let Some(Pre {
+                    kind: Kind::Table(prev),
+                    page: prev_page,
+                    ..
+                }) = pres.last()
+                {
+                    let (prev, prev_page) = (*prev, *prev_page);
+                    let (a, b) = (&tables[prev], &tables[table]);
+                    let cols = |t: &table::Found| t.cells.first().map_or(0, |r| r.len());
+                    let same_place = (a.x0 - b.x0).abs() < 0.03 * (a.x1 - a.x0)
+                        && (a.x1 - b.x1).abs() < 0.03 * (a.x1 - a.x0);
+                    let text =
+                        |r: &Vec<Vec<Inline>>| r.iter().map(|c| plain(c)).collect::<Vec<_>>();
+                    // The column headings are often printed again.
+                    let repeated = a.header && text(&a.cells[0]) == text(&b.cells[0]);
+                    if page == prev_page + 1
+                        && cols(a) == cols(b)
+                        && cols(a) > 0
+                        && same_place
+                        && (repeated || !b.header || !a.header)
+                    {
+                        let mut more = tables[table].cells.clone();
+                        if repeated {
+                            more.remove(0);
+                        }
+                        tables[prev].cells.extend(more);
+                        continue;
+                    }
+                }
+                pres.push(Pre {
+                    kind: Kind::Table(table),
+                    inlines: vec![],
+                    code: String::new(),
+                    page,
+                    centered: false,
+                    level: 0,
+                    id: None,
+                    label_len: 0,
+                    tag_level: 0,
+                })
+            }
             Unit::Image { asset, page } => pres.push(Pre {
                 kind: Kind::Image(asset),
                 inlines: vec![],
@@ -1076,7 +1140,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         .language
         .clone()
         .or(raw.language.clone())
-        .or_else(|| guess_language(&all_text).map(|s| s.to_string()))
+        .or_else(|| lang::guess(&all_text).map(|s| s.to_string()))
         .unwrap_or_else(|| "und".to_string());
     let cover = match pres.first() {
         Some(Pre {
@@ -1173,32 +1237,28 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         i += 1;
     }
 
-    // --- warnings -----------------------------------------------------------
+    // --- problems ------------------------------------------------------------
     let text_chars: usize = blocks.iter().map(|b| b.text().chars().count()).sum();
     if text_chars < 20 * n_pages && full_page_images * 2 >= n_pages {
-        warnings.push(
-            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images."
-                .to_string(),
-        );
+        warnings.push(Issue::poor(
+            "scan",
+            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images.",
+        ));
     } else if text_chars == 0 {
-        warnings.push("No text was found in this PDF.".to_string());
+        warnings.push(Issue::poor("no-text", "No text was found in this PDF."));
     }
     if bad > 0 {
         if bad * 3 > total_chars {
-            warnings.push(
-                "Most of the text in this PDF cannot be decoded (its fonts carry no character mapping). The result will be unreadable."
-                    .to_string(),
-            );
+            warnings.push(Issue::poor(
+                "undecodable",
+                "Most of the text in this PDF cannot be decoded (its fonts carry no character mapping). The result will be unreadable.",
+            ));
         } else {
-            warnings.push(format!(
-                "{bad} characters could not be decoded and may show as symbols."
+            warnings.push(Issue::check(
+                "undecodable",
+                format!("{bad} characters could not be decoded and may show as symbols."),
             ));
         }
-    }
-    if rtl * 5 > total_chars.max(1) {
-        warnings.push(
-            "Right-to-left text is not fully supported yet; word order may be wrong.".to_string(),
-        );
     }
 
     let doc = Document {
@@ -1212,5 +1272,13 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         cover,
         notes,
     };
+    warnings.extend(quality::assess(
+        &doc,
+        &Facts {
+            pages: n_pages,
+            source_letters,
+            drawing_pages,
+        },
+    ));
     (doc, warnings)
 }

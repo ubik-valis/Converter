@@ -5,8 +5,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use converter::batch::{self, free_path, write_book};
 use converter::edit::{self, Edits, Kind};
 use converter::ir::Document;
+use converter::quality::{self, Issue};
 use converter::{Error, Options};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,7 +28,30 @@ struct Done {
     title: String,
     chapters: usize,
     images: usize,
+    /// `good`, `check` or `poor`.
+    quality: &'static str,
     warnings: Vec<String>,
+    /// The folder a whole-folder conversion writes into.
+    out_root: Option<String>,
+}
+
+/// A PDF waiting to be converted.
+#[derive(Serialize)]
+struct Found {
+    path: String,
+    /// What the list shows: the file name, or the path from the dropped
+    /// folder on.
+    name: String,
+    /// The dropped folder this PDF was found in.
+    root: Option<String>,
+}
+
+/// What was dropped, sorted out: PDFs to convert, and what was left aside.
+#[derive(Serialize)]
+struct Dropped {
+    found: Vec<Found>,
+    /// Folders without any PDF.
+    empty: Vec<String>,
 }
 
 /// A failure the window can explain in the user's language.
@@ -56,8 +81,9 @@ impl From<Error> for Failure {
 /// A converted book kept in memory so it can be reviewed and saved again.
 struct Book {
     document: Document,
-    warnings: Vec<String>,
+    issues: Vec<Issue>,
     output: PathBuf,
+    out_root: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -96,28 +122,6 @@ struct Changes {
     kinds: Vec<(usize, u8)>,
 }
 
-/// `book.epub`, or `book (2).epub` and so on if that name is taken.
-fn free_path(dir: &Path, stem: &str) -> PathBuf {
-    let mut path = dir.join(format!("{stem}.epub"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem} ({n}).epub"));
-        n += 1;
-    }
-    path
-}
-
-/// Write next to the target first so a failure never leaves half a book.
-fn write_book(output: &Path, epub: &[u8]) -> Result<(), Error> {
-    let partial = output.with_extension("epub.part");
-    std::fs::write(&partial, epub)?;
-    if let Err(e) = std::fs::rename(&partial, output) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(Error::Io(e));
-    }
-    Ok(())
-}
-
 fn summary(id: u64, book: &Book) -> Done {
     Done {
         id,
@@ -125,11 +129,62 @@ fn summary(id: u64, book: &Book) -> Done {
         title: book.document.title.clone(),
         chapters: book.document.toc.len(),
         images: book.document.assets.len(),
-        warnings: book.warnings.clone(),
+        quality: quality::quality(&book.issues).as_str(),
+        warnings: book.issues.iter().map(|i| i.message.clone()).collect(),
+        out_root: book
+            .out_root
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
-fn convert_file(input: &Path, out_dir: Option<&Path>) -> Result<Book, Failure> {
+/// Sort out what was dropped or chosen: files stay as they are, folders are
+/// searched for PDFs, all the way down.
+fn expand(paths: &[String]) -> Dropped {
+    let mut dropped = Dropped {
+        found: Vec::new(),
+        empty: Vec::new(),
+    };
+    let base = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.to_string_lossy().into_owned())
+    };
+    for raw in paths {
+        let path = Path::new(raw);
+        if !path.is_dir() {
+            dropped.found.push(Found {
+                path: raw.clone(),
+                name: base(path),
+                root: None,
+            });
+            continue;
+        }
+        let pdfs = batch::find_pdfs(path);
+        if pdfs.is_empty() {
+            dropped.empty.push(base(path));
+        }
+        for pdf in pdfs {
+            let rel = pdf.strip_prefix(path).unwrap_or(&pdf);
+            let name = Path::new(&base(path)).join(rel);
+            dropped.found.push(Found {
+                path: pdf.to_string_lossy().into_owned(),
+                name: name.to_string_lossy().replace('\\', "/"),
+                root: Some(raw.clone()),
+            });
+        }
+    }
+    dropped
+}
+
+/// Convert one PDF. A PDF from a dropped folder (`root`) goes into that
+/// folder's own output folder, laid out like the original; any other PDF
+/// goes to `out_dir`, or beside the PDF. The PDF is only read.
+fn convert_file(
+    input: &Path,
+    out_dir: Option<&Path>,
+    root: Option<&Path>,
+) -> Result<Book, Failure> {
     let bytes = std::fs::read(input).map_err(Error::Io)?;
     let stem = input
         .file_stem()
@@ -141,13 +196,21 @@ fn convert_file(input: &Path, out_dir: Option<&Path>) -> Result<Book, Failure> {
         ..Options::default()
     };
     let result = converter::convert_pdf(bytes, &options)?;
-    let dir = out_dir.or(input.parent()).unwrap_or(Path::new("."));
-    let output = free_path(dir, &stem);
+    let out_root = root.map(|r| batch::output_root(r, out_dir));
+    let dir = match (&out_root, root) {
+        (Some(o), Some(r)) => batch::output_dir(o, r, input),
+        _ => out_dir
+            .or(input.parent())
+            .unwrap_or(Path::new("."))
+            .to_path_buf(),
+    };
+    let output = free_path(&dir, &stem);
     write_book(&output, &result.epub)?;
     Ok(Book {
         document: result.document,
-        warnings: result.warnings,
+        issues: result.issues,
         output,
+        out_root,
     })
 }
 
@@ -191,6 +254,10 @@ fn save_changes(book: &mut Book, changes: Changes) -> Result<(), Failure> {
     let epub = converter::epub::write(&document, &converter::epub::now_utc());
     write_book(&book.output, &epub)?;
     book.document = document;
+    // Headings marked by hand settle the missing contents list.
+    if !book.document.toc.is_empty() {
+        book.issues.retain(|i| i.code != "no-headings");
+    }
     Ok(())
 }
 
@@ -206,9 +273,14 @@ async fn convert(
     shelf: tauri::State<'_, Shelf>,
     input: String,
     out_dir: Option<String>,
+    root: Option<String>,
 ) -> Result<Done, Failure> {
     let task = tauri::async_runtime::spawn_blocking(move || {
-        convert_file(Path::new(&input), out_dir.as_deref().map(Path::new))
+        convert_file(
+            Path::new(&input),
+            out_dir.as_deref().map(Path::new),
+            root.as_deref().map(Path::new),
+        )
     });
     let book = task.await.unwrap_or_else(|e| {
         Err(Failure {
@@ -222,6 +294,16 @@ async fn convert(
     let done = summary(id, &book);
     books.open.insert(id, book);
     Ok(done)
+}
+
+#[tauri::command]
+async fn dropped(paths: Vec<String>) -> Result<Dropped, Failure> {
+    tauri::async_runtime::spawn_blocking(move || expand(&paths))
+        .await
+        .map_err(|e| Failure {
+            code: "internal",
+            detail: e.to_string(),
+        })
 }
 
 #[tauri::command]
@@ -260,6 +342,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             convert,
+            dropped,
             review,
             save_review,
             forget,
@@ -297,9 +380,9 @@ mod tests {
         let dir = temp_dir("fail");
         let input = dir.join("notes.pdf");
         std::fs::write(&input, b"this is not a PDF").unwrap();
-        let failure = convert_file(&input, None).err().expect("must fail");
+        let failure = convert_file(&input, None, None).err().expect("must fail");
         assert_eq!(failure.code, "invalid");
-        let missing = convert_file(&dir.join("missing.pdf"), None)
+        let missing = convert_file(&dir.join("missing.pdf"), None, None)
             .err()
             .expect("must fail");
         assert_eq!(missing.code, "io");
@@ -311,9 +394,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[test]
-    fn a_pdf_becomes_an_epub_in_the_chosen_folder() {
-        // The smallest useful PDF: one page, one line of text.
+    /// The smallest useful PDF: one page, one line of text.
+    fn tiny_pdf() -> String {
         let content = "BT /F1 12 Tf 72 720 Td (A short line of text for the test.) Tj ET";
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -336,13 +418,72 @@ mod tests {
         pdf.push_str(&format!(
             "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
         ));
+        pdf
+    }
+
+    #[test]
+    fn a_dropped_folder_is_searched_and_mirrored() {
+        let dir = temp_dir("folder");
+        let root = dir.join("Shelf");
+        std::fs::create_dir_all(root.join("Sub/Deeper")).unwrap();
+        std::fs::create_dir_all(dir.join("Nothing")).unwrap();
+        std::fs::write(root.join("one.pdf"), tiny_pdf()).unwrap();
+        std::fs::write(root.join("Sub/Deeper/two.pdf"), tiny_pdf()).unwrap();
+        std::fs::write(root.join("Sub/readme.txt"), "no").unwrap();
+        let single = dir.join("single.pdf");
+        std::fs::write(&single, tiny_pdf()).unwrap();
+
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let dropped = expand(&[text(&root), text(&single), text(&dir.join("Nothing"))]);
+        let names: Vec<&str> = dropped.found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Shelf/one.pdf", "Shelf/Sub/Deeper/two.pdf", "single.pdf"]
+        );
+        assert_eq!(dropped.empty, vec!["Nothing".to_string()]);
+        assert_eq!(dropped.found[0].root.as_deref(), Some(text(&root).as_str()));
+        assert!(dropped.found[2].root.is_none());
+
+        // The folder's books go into a folder of their own; the folder
+        // itself gains nothing.
+        let before: Vec<_> = std::fs::read_dir(&root).unwrap().count().to_string().into();
+        for f in &dropped.found[..2] {
+            let book = convert_file(Path::new(&f.path), None, f.root.as_deref().map(Path::new))
+                .ok()
+                .expect("conversion failed");
+            assert_eq!(book.out_root, Some(dir.join("Shelf (EPUB)")));
+        }
+        assert!(dir.join("Shelf (EPUB)/one.epub").exists());
+        assert!(dir.join("Shelf (EPUB)/Sub/Deeper/two.epub").exists());
+        let after: Vec<_> = std::fs::read_dir(&root).unwrap().count().to_string().into();
+        assert_eq!(before, after);
+        assert!(!root.join("one.epub").exists());
+
+        // With a destination chosen, the folder keeps its name inside it.
+        let dest = dir.join("Dest");
+        let f = &dropped.found[1];
+        let book = convert_file(
+            Path::new(&f.path),
+            Some(&dest),
+            f.root.as_deref().map(Path::new),
+        )
+        .ok()
+        .expect("conversion failed");
+        assert_eq!(book.output, dest.join("Shelf/Sub/Deeper/two.epub"));
+        assert_eq!(summary(1, &book).quality, "good");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_becomes_an_epub_in_the_chosen_folder() {
+        let pdf = tiny_pdf();
 
         let dir = temp_dir("ok");
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let input = dir.join("My Book.pdf");
         std::fs::write(&input, pdf).unwrap();
-        let mut book = convert_file(&input, Some(&out))
+        let mut book = convert_file(&input, Some(&out), None)
             .ok()
             .expect("conversion failed");
         assert_eq!(book.output, out.join("My Book.epub"));

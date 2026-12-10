@@ -200,6 +200,7 @@ pub fn rows(page: &RawPage) -> Vec<Line> {
             pending_space = false;
         }
         if !row.is_empty() {
+            reorder(&mut row, page.mirrored);
             out.push(Line::new(row));
         }
     }
@@ -383,7 +384,20 @@ fn spanning_heading(atoms: &[Atom], em: f32, gutter: (f32, f32)) -> Option<(f32,
                     })
                 })
             };
+            // Two headings side by side, one at the start of each column,
+            // are not one heading across the page.
+            let (mut crossing, mut left, mut right) = (false, false, false);
+            for a in atoms
+                .iter()
+                .filter(|a| a.top >= top - 0.01 && a.bottom <= bottom + 0.01)
+            {
+                crossing |= a.x0 < gutter.0 && a.x1 > gutter.1;
+                left |= a.x1 <= gutter.0 + 0.01;
+                right |= a.x0 >= gutter.1 - 0.01 && a.x0 - gutter.1 <= em;
+            }
+            let side_by_side = !crossing && left && right;
             large
+                && !side_by_side
                 && clear
                 && placed
                 && has(true, true)
@@ -680,5 +694,87 @@ fn mark_unraised_markers(line: &mut Line) {
             }
         }
         i = j.max(i + 1);
+    }
+}
+
+/// Which way a character runs. Digits run left to right in every script.
+#[derive(Clone, Copy, PartialEq)]
+enum Dir {
+    Ltr,
+    Rtl,
+    Neutral,
+}
+
+fn dir(c: char) -> Dir {
+    if super::lang::is_rtl(c) && !c.is_numeric() {
+        Dir::Rtl
+    } else if c.is_alphanumeric() {
+        Dir::Ltr
+    } else {
+        Dir::Neutral
+    }
+}
+
+fn mirrored_bracket(c: char) -> char {
+    match c {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        '\u{ab}' => '\u{bb}',
+        '\u{bb}' => '\u{ab}',
+        c => c,
+    }
+}
+
+/// A PDF records where each letter is drawn, not the order it is read in.
+/// Put a row into reading order: on a mirrored (right-to-left) page the
+/// numbers and foreign words come out backwards and are turned round; on
+/// any other page it is the quoted Hebrew or Arabic that is.
+fn reorder(row: &mut Vec<G>, mirrored: bool) {
+    let against = if mirrored { Dir::Ltr } else { Dir::Rtl };
+    if !row.iter().any(|g| dir(g.ch) == against) && !mirrored {
+        return;
+    }
+    row.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let n = row.len();
+    let mut i = 0;
+    while i < n {
+        if dir(row[i].ch) != against {
+            if mirrored {
+                row[i].ch = mirrored_bracket(row[i].ch);
+            }
+            i += 1;
+            continue;
+        }
+        // The run: letters against the grain, and whatever stands between
+        // two of them.
+        let mut end = i;
+        for j in i + 1..n {
+            match dir(row[j].ch) {
+                d if d == against => end = j,
+                Dir::Neutral => {}
+                _ => break,
+            }
+        }
+        if end > i {
+            let (left, right) = (row[i].x, row[end].right());
+            // Spaces sit between two neighbours and stay between them.
+            let outer = row[i].space_before;
+            let gaps: Vec<bool> = row[i + 1..=end].iter().map(|g| g.space_before).collect();
+            for g in &mut row[i..=end] {
+                g.x = left + right - g.x - g.w;
+            }
+            row[i..=end].reverse();
+            row[i].space_before = outer;
+            for (k, gap) in gaps.iter().rev().enumerate() {
+                row[i + 1 + k].space_before = *gap;
+            }
+        }
+        i = end + 1;
     }
 }
