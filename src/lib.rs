@@ -3,6 +3,7 @@
 //! The pipeline is `input -> ir::Document -> output`. Today the only input is
 //! PDF and the only output is EPUB 3.
 
+pub mod edit;
 pub mod epub;
 pub mod error;
 pub mod ir;
