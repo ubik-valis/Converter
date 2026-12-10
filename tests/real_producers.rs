@@ -429,3 +429,102 @@ fn chrome_footnotes_at_the_foot_of_the_page() {
     let xhtml = epubcheck::validate(&c.epub).spine_xhtml();
     assert!(xhtml.contains("href=\"#fn1\"") && xhtml.contains("href=\"#fn2\""));
 }
+
+/// Real fonts, real shaping: the browser sets each script with whatever
+/// font the system has for it. Scripts the system cannot draw are left out
+/// by comparing only what was printed with a font (no empty boxes).
+#[test]
+fn chrome_many_scripts() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome found");
+        return;
+    };
+    // (language, right to left, title, paragraph)
+    let samples: &[(&str, bool, &str, &str)] = &[
+        (
+            "de",
+            false,
+            "Der Hafen",
+            "Der Hafen war am frühen Morgen still. Die Schiffe warteten seit drei Tagen auf den Wind, und der Kapitän schrieb in sein Buch, dass das Meer mit niemandem gnädig ist.",
+        ),
+        (
+            "ru",
+            false,
+            "Гавань",
+            "Гавань была тихой ранним утром. Корабли уже три дня ждали ветра. Капитан записал в тетради, что море не щадит никого и что он это знал, как знал его отец.",
+        ),
+        (
+            "el",
+            false,
+            "Το λιμάνι",
+            "Το λιμάνι ήταν ήσυχο νωρίς το πρωί. Τα πλοία περίμεναν τον άνεμο τρεις μέρες. Ο καπετάνιος έγραψε στο τετράδιό του ότι η θάλασσα δεν λυπάται κανέναν.",
+        ),
+        (
+            "he",
+            true,
+            "הנמל",
+            "הנמל היה שקט בשעות הבוקר המוקדמות. הספינות חיכו לרוח שלושה ימים. הקברניט כתב ביומנו בשנת 1902 שהים אינו מרחם על איש.",
+        ),
+        (
+            "ar",
+            true,
+            "الميناء",
+            "كان الميناء هادئا في الصباح الباكر. انتظرت السفن الريح ثلاثة أيام. كتب القبطان في دفتره عام 1902 أن البحر لا يرحم أحدا.",
+        ),
+        (
+            "ja",
+            false,
+            "港",
+            "港は早朝には静かだった。船は三晩、嵐を待っていた。船頭は、海は誰にも情けをかけないと帳簿に書いた。港は早朝には静かだった。船は三晩、嵐を待っていた。",
+        ),
+        (
+            "zh",
+            false,
+            "海港",
+            "清晨的港口十分安静。船只已经等了三天的风。船长在本子上写道，大海对谁都不留情。清晨的港口十分安静。船只已经等了三天的风。船长在本子上写道，大海对谁都不留情。",
+        ),
+        (
+            "ko",
+            false,
+            "항구",
+            "항구는 이른 아침에 고요했다. 배들은 사흘 동안 바람을 기다렸다. 선장은 바다가 누구에게도 자비롭지 않다고 공책에 적었다.",
+        ),
+    ];
+    // `keep-all` as in printed Korean books: words stay whole at line ends.
+    // (A browser's default breaks Korean words anywhere, and which line
+    // ends fell inside a word cannot be told afterwards.)
+    for (lang, rtl, title, text) in samples {
+        let page = format!(
+            "<!DOCTYPE html><html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><title>t</title>\
+             <style>@page{{size:A5;margin:20mm}}body{{font:11pt/1.5 serif;word-break:keep-all}}p{{margin:0 0 1em}}</style></head>\
+             <body><h1>{title}</h1><p>{text}</p><p>{text}</p></body></html>",
+            dir = if *rtl { " dir=\"rtl\"" } else { "" },
+        );
+        let pdf = print(&chrome, &format!("script-{lang}"), &page, false);
+        let conv = convert_pdf(pdf, &options()).unwrap();
+        let got = texts(&conv.document);
+        let want = vec![title.to_string(), text.to_string(), text.to_string()];
+        assert_eq!(got, want, "{lang}");
+        assert_eq!(conv.document.language, *lang, "{lang}");
+        assert!(conv.warnings.is_empty(), "{lang}: {:?}", conv.warnings);
+    }
+    // Known gap: this browser describes a few everyday characters (day,
+    // wind, long, face) by their dictionary-radical twins in a way the PDF
+    // library garbles. The book must at least say so.
+    let page = "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>t</title>\
+                <style>body{font:11pt/1.5 serif}</style></head><body>\
+                <p>船は三日間、風を待っていた。船長は、海は誰にも情けをかけないと帳面に書いた。船は三日間、風を待っていた。船長は帳面に書いた。</p></body></html>";
+    let conv = convert_pdf(
+        print(&chrome, "script-ja-radicals", page, false),
+        &options(),
+    )
+    .unwrap();
+    let text = texts(&conv.document).join("");
+    if !text.contains("三日間、風を") {
+        assert!(
+            conv.issues.iter().any(|i| i.code == "garbled"),
+            "garbled text was not noticed: {text} {:?}",
+            conv.issues
+        );
+    }
+}

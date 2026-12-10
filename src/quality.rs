@@ -133,6 +133,27 @@ pub fn assess(doc: &Document, facts: &Facts) -> Vec<Issue> {
         all.push('\n');
     }
     let letters = all.chars().filter(|c| c.is_alphanumeric()).count();
+    // --- characters that were decoded wrongly --------------------------------
+    // Western accents and symbols standing between Chinese or Japanese
+    // characters are never meant: they are what is left of a character
+    // the PDF's font describes in a way that could not be read.
+    let cs: Vec<char> = all.chars().collect();
+    let east = |c: char| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff);
+    let stray = cs
+        .windows(3)
+        .filter(|w| {
+            matches!(w[1] as u32, 0xa1..=0xff | 0x2022)
+                && (east(w[0]) || matches!(w[0] as u32, 0xa1..=0xff))
+                && (east(w[2]) || matches!(w[2] as u32, 0xa1..=0xff | 0x20))
+        })
+        .count();
+    if stray >= 2 && cs.iter().filter(|c| east(**c)).count() * 2 > letters {
+        issues.push(Issue::check(
+            "garbled",
+            "Some characters could not be read correctly and show as stray symbols.",
+        ));
+    }
+
     if letters < 200 {
         // Too little text to judge; scans and empty files are reported
         // by layout analysis itself.
