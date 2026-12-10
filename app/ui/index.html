@@ -22,7 +22,7 @@
   </div>
 </header>
 
-<main>
+<main id="files">
   <button id="drop" class="drop" type="button">
     <svg class="drop-art" viewBox="0 0 64 64" aria-hidden="true">
       <path class="page" d="M14 8h24l12 12v36H14z"/>
@@ -41,6 +41,46 @@
     <ul id="list"></ul>
   </section>
 </main>
+
+<section id="review" hidden aria-labelledby="review-title">
+  <header class="bar">
+    <button id="review-back" class="quiet" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4.5L6.5 10l5.5 5.5"/></svg>
+      <span data-t="back"></span>
+    </button>
+    <h1 id="review-title" data-t="reviewTitle"></h1>
+    <button id="review-save" class="primary" type="button" data-t="save"></button>
+  </header>
+  <div class="review-body">
+    <form id="details" class="side" autocomplete="off">
+      <label><span data-t="fTitle"></span><input id="f-title" type="text" required></label>
+      <label><span data-t="fAuthor"></span><input id="f-author" type="text"></label>
+      <label><span data-t="fLanguage"></span><input id="f-language" type="text" maxlength="35" spellcheck="false" aria-describedby="f-language-hint"></label>
+      <small id="f-language-hint" data-t="fLanguageHint"></small>
+      <fieldset id="cover-set">
+        <legend data-t="fCover"></legend>
+        <div id="covers" class="covers"></div>
+      </fieldset>
+      <div class="outline-wrap">
+        <h2 id="outline-title" data-t="outline"></h2>
+        <p id="outline-empty" class="muted" data-t="outlineEmpty"></p>
+        <ul id="outline" aria-labelledby="outline-title"></ul>
+      </div>
+    </form>
+    <div class="reader">
+      <div class="kindbar" role="toolbar" aria-labelledby="kind-hint">
+        <span id="kind-hint" data-t="kindHint"></span>
+        <span class="kinds">
+          <button type="button" class="chip" data-kind="0" disabled></button>
+          <button type="button" class="chip" data-kind="1" disabled></button>
+          <button type="button" class="chip" data-kind="2" disabled></button>
+          <button type="button" class="chip" data-kind="3" disabled></button>
+        </span>
+      </div>
+      <div id="book" class="book" tabindex="0"></div>
+    </div>
+  </div>
+</section>
 
 <footer class="foot">
   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l6 2.3v4.6c0 3.7-2.4 6.6-6 8.1-3.6-1.5-6-4.4-6-8.1V4.8z"/><path d="M7.2 10l2 2 3.6-4"/></svg>
@@ -68,6 +108,15 @@
   <form method="dialog"><button class="primary" data-t="close"></button></form>
 </dialog>
 
+<dialog id="discard" aria-labelledby="discard-title">
+  <h2 id="discard-title" data-t="discardTitle"></h2>
+  <p data-t="discardText"></p>
+  <form method="dialog" class="two">
+    <button class="quiet" value="stay" data-t="keepEditing"></button>
+    <button class="primary" value="discard" data-t="discard"></button>
+  </form>
+</dialog>
+
 <template id="row">
   <li class="row">
     <span class="state" aria-hidden="true"></span>
@@ -80,6 +129,7 @@
       </details>
     </div>
     <div class="row-actions">
+      <button class="quiet review" type="button" hidden></button>
       <button class="quiet reveal" type="button" hidden></button>
       <button class="quiet icon-only remove" type="button">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>

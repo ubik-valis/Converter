@@ -22,7 +22,7 @@ pub fn esc(s: &str) -> String {
     o
 }
 
-fn inlines(list: &[Inline]) -> String {
+pub(crate) fn inlines(list: &[Inline]) -> String {
     let mut o = String::new();
     for i in list {
         let mut open = String::new();
