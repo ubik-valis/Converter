@@ -8,6 +8,8 @@ pub struct Inline {
     pub mono: bool,
     pub sup: bool,
     pub sub: bool,
+    /// This run is a footnote marker; the id of the note it points at.
+    pub note: Option<String>,
 }
 
 impl Inline {
@@ -23,6 +25,7 @@ impl Inline {
             && self.mono == o.mono
             && self.sup == o.sup
             && self.sub == o.sub
+            && self.note == o.note
     }
 }
 
@@ -76,6 +79,16 @@ impl Block {
     }
 }
 
+/// A footnote, taken out of the page it stood on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    /// Unique in the document; markers refer to it.
+    pub id: String,
+    /// The marker as printed, e.g. `1` or `*`.
+    pub label: String,
+    pub inlines: Vec<Inline>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub data: Vec<u8>,
@@ -105,4 +118,6 @@ pub struct Document {
     pub toc: Vec<TocEntry>,
     /// Asset used as cover, if any.
     pub cover: Option<usize>,
+    /// Footnotes that markers in the text point at.
+    pub notes: Vec<Note>,
 }

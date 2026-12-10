@@ -208,3 +208,4 @@ dialog form.two { justify-content: flex-end; gap: 8px; }
 @media (max-width: 640px) { .review-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; } }
 .book table { border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
 .book th, .book td { border: 1px solid var(--line); padding: 0.25em 0.45em; text-align: left; vertical-align: top; }
+.book .notes { margin-top: 2em; padding-top: 0.6em; border-top: 1px solid var(--line); font-size: 0.9em; }

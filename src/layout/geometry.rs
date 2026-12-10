@@ -17,6 +17,8 @@ pub struct G {
     pub sub: bool,
     /// A space glyph preceded this one in the PDF.
     pub space_before: bool,
+    /// Number of the footnote this glyph is a marker for; 0 = none.
+    pub note: u32,
 }
 
 impl G {
@@ -173,6 +175,7 @@ pub fn rows(page: &RawPage) -> Vec<Line> {
                 sup: false,
                 sub: false,
                 space_before: pending_space && !row.is_empty(),
+                note: 0,
             });
             pending_space = false;
         }
@@ -583,7 +586,10 @@ fn merge_scripts(mut lines: Vec<Line>) -> Vec<Line> {
         let mut host: Option<usize> = None;
         for j in [i.wrapping_sub(1), i + 1] {
             let Some(m) = lines.get(j) else { continue };
-            if s.size > 0.8 * m.size {
+            // Browsers set raised text at 83 % of the size; that close to
+            // the full size only a few glyphs can be a marker.
+            let limit = if s.gs.len() <= 8 { 0.88 } else { 0.8 };
+            if s.size > limit * m.size {
                 continue;
             }
             let overlap = s.bottom().min(m.bottom()) - s.top().max(m.top());

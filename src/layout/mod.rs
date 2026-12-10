@@ -5,11 +5,12 @@
 //! classification, table of contents.
 
 pub mod geometry;
+mod notes;
 mod table;
 pub mod text;
 
 use crate::Options;
-use crate::ir::{Asset, Block, Document, Inline, TocEntry};
+use crate::ir::{Asset, Block, Document, Inline, Note, TocEntry};
 use crate::pdf::{RawDoc, RawOutline, RawPage};
 use geometry::{Atom, AtomKind, Item, Line, Region, atoms_of, regions, rows};
 use std::collections::HashMap;
@@ -138,7 +139,11 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
                     && (o.base - c.base).abs() <= 4.0
             })
             .count();
-        let repeated = repeats >= 1 && c.size <= 1.05 * body;
+        // A footnote can repeat from page to page ("1 Ibid."); it is not
+        // furniture when the text of its page refers to it.
+        let is_note = notes::label_of(&pages[c.page][c.row])
+            .is_some_and(|(label, _)| notes::has_marker(&pages[c.page], &label));
+        let repeated = repeats >= 1 && c.size <= 1.05 * body && !is_note;
         let page_number = is_page_number(&c.text) && c.isolated && c.size <= 1.05 * body;
         // Small print alone at the very edge of the page is furniture even
         // when nothing repeats, as on a one-page document.
@@ -697,11 +702,27 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
 
     // --- paragraphs --------------------------------------------------------
     let mut units: Vec<Unit> = Vec::new();
+    let mut unit_regions: Vec<(usize, usize, usize)> = Vec::new();
     for (pi, regions) in page_regions.into_iter().enumerate() {
         for region in regions {
+            let start = units.len();
             segment(region, pi, &ctx, &mut units);
+            unit_regions.push((start, units.len(), pi));
         }
     }
+
+    // --- footnotes ---------------------------------------------------------
+    let notes: Vec<Note> = notes::extract(&mut units, &unit_regions, body)
+        .into_iter()
+        .map(|f| {
+            let lines: Vec<Vec<Inline>> = f.lines.iter().map(line_inlines).collect();
+            Note {
+                id: format!("fn{}", f.num),
+                label: f.label,
+                inlines: join_lines(&lines, &vocab),
+            }
+        })
+        .collect();
     let (mut indented, mut starts) = (0usize, 0usize);
     for u in &units {
         if let Unit::Para(p) = u {
@@ -1120,6 +1141,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         assets,
         toc,
         cover,
+        notes,
     };
     (doc, warnings)
 }

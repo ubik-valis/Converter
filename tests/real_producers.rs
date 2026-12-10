@@ -95,6 +95,13 @@ fn html(blocks: &[Block], css: &str) -> String {
                 }
                 body.push_str("</table>\n");
             }
+            Block::Footnotes(items, _) => {
+                body.push_str("<div class=\"notes\">\n");
+                for (label, text) in items {
+                    body.push_str(&format!("<p><sup>{}</sup> {}</p>\n", esc(label), esc(text)));
+                }
+                body.push_str("</div>\n");
+            }
             _ => {}
         }
         i += 1;
@@ -360,4 +367,65 @@ fn chrome_table_without_any_lines() {
         &blocks,
         &cells,
     );
+}
+
+#[test]
+fn chrome_footnotes_at_the_foot_of_the_page() {
+    let Some(chrome) = chrome() else {
+        return eprintln!("skipped: no Chromium-based browser found");
+    };
+    let mut rng = Rng(31);
+    let blocks = vec![
+        Block::Heading(1, "Harbour Notes".into()),
+        Block::Para(vec![
+            r(&prose(&mut rng, 3)),
+            sup("1"),
+            r(" "),
+            r(&prose(&mut rng, 3)),
+        ]),
+        Block::Para(vec![r(&prose(&mut rng, 4)), sup("2")]),
+        notes(
+            &[
+                ("1", "Harbour register for the year 1902, second volume."),
+                (
+                    "2",
+                    "The figures were copied by hand and checked against the customs ledger, which survives only in part and has gaps of several months in every year.",
+                ),
+            ],
+            NoteMarks::Raised,
+        ),
+    ];
+    let css = ".notes { position: absolute; left: 0; right: 0; bottom: 0; font-size: 8.5pt; } \
+               .notes::before { content: ''; display: block; width: 30%; border-top: 1px solid #000; margin-bottom: 4px; } \
+               .notes p { margin: 0 0 2px; text-align: left; hyphens: none; }";
+    let pdf = print(&chrome, "footnotes", &html(&blocks, css), false);
+    let c = convert_pdf(pdf, &options()).unwrap();
+    epubcheck::validate(&c.epub);
+    assert_matches(&c, &blocks, "footnotes");
+    let got: Vec<(String, String)> = c
+        .document
+        .notes
+        .iter()
+        .map(|n| {
+            (
+                n.label.clone(),
+                n.inlines.iter().map(|i| i.text.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (
+                "1".to_string(),
+                "Harbour register for the year 1902, second volume.".to_string()
+            ),
+            (
+                "2".to_string(),
+                "The figures were copied by hand and checked against the customs ledger, which survives only in part and has gaps of several months in every year.".to_string()
+            ),
+        ]
+    );
+    let xhtml = epubcheck::validate(&c.epub).spine_xhtml();
+    assert!(xhtml.contains("href=\"#fn1\"") && xhtml.contains("href=\"#fn2\""));
 }

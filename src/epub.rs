@@ -23,6 +23,12 @@ pub fn esc(s: &str) -> String {
 }
 
 pub(crate) fn inlines(list: &[Inline]) -> String {
+    render(list, None)
+}
+
+/// Inline markup. With `notes`, footnote markers become links and the ids
+/// of the notes they point at are added to it.
+fn render(list: &[Inline], mut notes: Option<&mut Vec<String>>) -> String {
     let mut o = String::new();
     for i in list {
         let mut open = String::new();
@@ -39,10 +45,52 @@ pub(crate) fn inlines(list: &[Inline]) -> String {
                 close.insert_str(0, &format!("</{tag}>"));
             }
         }
+        if let (Some(id), Some(seen)) = (&i.note, notes.as_deref_mut()) {
+            // Only the first marker of a note is the target of its backlink.
+            let back = if seen.contains(id) {
+                String::new()
+            } else {
+                seen.push(id.clone());
+                format!(" id=\"ref-{}\"", esc(id))
+            };
+            let _ = write!(
+                open,
+                "<a epub:type=\"noteref\" role=\"doc-noteref\" href=\"#{}\"{back}>",
+                esc(id)
+            );
+            close.insert_str(0, "</a>");
+        }
         o.push_str(&open);
         o.push_str(&esc(&i.text));
         o.push_str(&close);
     }
+    o
+}
+
+/// The notes a chapter refers to, as a section for its end.
+fn notes_html(doc: &Document, ids: &[String], linked: &[String]) -> String {
+    let mut o = String::from("<section epub:type=\"footnotes\" class=\"notes\">\n");
+    for id in ids {
+        let Some(n) = doc.notes.iter().find(|n| &n.id == id) else {
+            continue;
+        };
+        let label = if linked.contains(id) {
+            format!(
+                "<a role=\"doc-backlink\" href=\"#ref-{}\">{}</a>",
+                esc(id),
+                esc(&n.label)
+            )
+        } else {
+            esc(&n.label)
+        };
+        let _ = writeln!(
+            o,
+            "<aside id=\"{}\" epub:type=\"footnote\" role=\"doc-footnote\"><p>{label} {}</p></aside>",
+            esc(id),
+            inlines(&n.inlines)
+        );
+    }
+    o.push_str("</section>\n");
     o
 }
 
@@ -90,6 +138,8 @@ code { font-family: monospace; }
 sup, sub { font-size: 0.7em; line-height: 0; }
 div.figure { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 img { max-width: 100%; height: auto; }
+.notes { margin-top: 2em; padding-top: 0.6em; border-top: 0.06em solid currentColor; font-size: 0.9em; }
+.notes p { margin: 0 0 0.5em; }
 table { border-collapse: collapse; table-layout: auto; width: 100%; margin: 1em 0; font-size: 0.9em; }
 tr { page-break-inside: avoid; break-inside: avoid; }
 th, td { border: 0.06em solid currentColor; padding: 0.25em 0.45em; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
@@ -139,6 +189,12 @@ fn uuid(doc: &Document) -> String {
     }
     for b in &doc.blocks {
         feed(&b.text());
+    }
+    for n in &doc.notes {
+        feed(&n.label);
+        for i in &n.inlines {
+            feed(&i.text);
+        }
     }
     let mut bytes = [0u8; 16];
     bytes[..8].copy_from_slice(&h1.to_be_bytes());
@@ -242,9 +298,23 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
     let mut body = String::new();
     let mut count = 0usize;
     let mut title = doc.title.clone();
-    let flush = |body: &mut String, title: &str, chapters: &mut Vec<Chapter>| {
+    // Notes referred to in the chapter being written.
+    let mut pending: Vec<String> = Vec::new();
+    let mut placed: Vec<String> = Vec::new();
+    let known = |id: &String| doc.notes.iter().any(|n| &n.id == id);
+    let flush = |body: &mut String,
+                 title: &str,
+                 chapters: &mut Vec<Chapter>,
+                 pending: &mut Vec<String>,
+                 placed: &mut Vec<String>| {
         if body.is_empty() {
             return;
+        }
+        let linked: Vec<String> = pending.clone();
+        pending.retain(known);
+        if !pending.is_empty() {
+            body.push_str(&notes_html(doc, pending, &linked));
+            placed.append(pending);
         }
         let file = format!("c{:03}.xhtml", chapters.len() + 1);
         chapters.push(Chapter {
@@ -256,7 +326,7 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
     for b in &doc.blocks {
         let starts_chapter = matches!(b, Block::Heading { level, .. } if Some(*level) == top);
         if (starts_chapter && count > 0) || count >= 400 {
-            flush(&mut body, &title, &mut chapters);
+            flush(&mut body, &title, &mut chapters, &mut pending, &mut placed);
             count = 0;
         }
         if starts_chapter {
@@ -271,7 +341,12 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
             } => {
                 id_file.insert(id.clone(), file);
                 let l = (*level).clamp(1, 6);
-                let _ = writeln!(body, "<h{l} id=\"{}\">{}</h{l}>", esc(id), inlines(i));
+                let _ = writeln!(
+                    body,
+                    "<h{l} id=\"{}\">{}</h{l}>",
+                    esc(id),
+                    render(i, Some(&mut pending))
+                );
             }
             Block::Paragraph {
                 inlines: i,
@@ -286,7 +361,7 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
                 if *centered {
                     attrs.push_str(" class=\"center\"");
                 }
-                let _ = writeln!(body, "<p{attrs}>{}</p>", inlines(i));
+                let _ = writeln!(body, "<p{attrs}>{}</p>", render(i, Some(&mut pending)));
             }
             Block::List {
                 ordered,
@@ -300,7 +375,7 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
                     let _ = writeln!(body, "<{tag}>");
                 }
                 for it in items {
-                    let _ = writeln!(body, "<li>{}</li>", inlines(it));
+                    let _ = writeln!(body, "<li>{}</li>", render(it, Some(&mut pending)));
                 }
                 let _ = writeln!(body, "</{tag}>");
             }
@@ -323,7 +398,20 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
         }
         count += 1;
     }
-    flush(&mut body, &title, &mut chapters);
+    let orphans: Vec<String> = doc
+        .notes
+        .iter()
+        .map(|n| n.id.clone())
+        .filter(|id| !placed.contains(id) && !pending.contains(id))
+        .collect();
+    if !orphans.is_empty() && !body.is_empty() {
+        let linked = pending.clone();
+        pending.retain(known);
+        pending.extend(orphans);
+        body.push_str(&notes_html(doc, &pending, &linked));
+        pending.clear();
+    }
+    flush(&mut body, &title, &mut chapters, &mut pending, &mut placed);
     if chapters.is_empty() {
         chapters.push(Chapter {
             file: "c001.xhtml".into(),
@@ -527,7 +615,7 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
         };
         zip.add(
             &format!("OEBPS/{}", c.file),
-            page(lang, t, &c.body, false).as_bytes(),
+            page(lang, t, &c.body, c.body.contains("epub:type")).as_bytes(),
             true,
         );
     }
