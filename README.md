@@ -1,10 +1,9 @@
-# Converter (working title)
+# Converter
 
 Turns PDF documents into reflowable EPUB e-books. Written in Rust, runs on
 macOS, Windows and Linux, and works entirely offline.
 
-> **Status: pre-release.** The name, licence and publisher details are not
-> final. See [Before the first public release](#before-the-first-public-release).
+> **Status: pre-release.** The licence and publisher details are not final. See [Before the first public release](#before-the-first-public-release).
 
 ## What it does
 
@@ -112,8 +111,9 @@ lists every open-source component with its licence.
 
 ## Before the first public release
 
-- [ ] Final name chosen and checked for trademark conflicts; bundle
-      identifier in `app/tauri.conf.json` set
+- [x] Name chosen ("Converter")
+- [ ] Name and icon checked for trademark conflicts (DPMAregister, EUIPO,
+      app stores)
 - [ ] Licence chosen and `LICENSE` file added
 - [ ] Publisher details filled in (`app/ui/publisher.js`, `site/impressum.html`,
       `site/privacy.html`)

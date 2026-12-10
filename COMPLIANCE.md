@@ -3,6 +3,15 @@
 Short notes on every change that touches privacy, money, health, AI, legal
 texts, licences or third-party rights. Newest first.
 
+## 2026-12-10 · Name
+- **Change:** the name is "Converter"; bundle identifier
+  `io.github.ubik-valis.converter`.
+- **Rule:** MarkenG (trademark conflicts), store naming rules.
+- **Decision:** chosen by the publisher. "Converter" is a descriptive word, so
+  it is unlikely to be protectable as a trademark and many other products use
+  it. **Open:** the publisher's search in DPMAregister, EUIPO and the app
+  stores, and a check of the icon, before a store release.
+
 ## 2026-12-10 · Website and release pipeline
 - **Change:** static website in `site/`, GitHub Actions for tests, release
   builds and GitHub Pages.
@@ -20,9 +29,6 @@ texts, licences or third-party rights. Newest first.
 - **Decision:** no network access, no accounts, no analytics, no crash
   reporting, no update check. The content-security policy allows only the
   app's own files. The app writes only the EPUB files the user asks for.
-- **Open (name and icon):** "Converter" and `dev.placeholder.converter` are
-  working titles and the icon is a placeholder. A final name needs a search in
-  DPMAregister, EUIPO and the app stores by the publisher.
 - **Open (legal notice):** `app/ui/publisher.js` is empty; the About window
   shows an Impressum once it is filled in.
 
