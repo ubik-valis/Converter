@@ -1251,3 +1251,35 @@ fn a_wide_heading_does_not_break_up_the_narrow_text_below_it() {
     let c = convert_blocks(&blocks, &st, d(), vec![]);
     assert_matches(&c, &blocks, "wide heading over narrow column");
 }
+
+#[test]
+fn small_print_at_the_page_edge_is_removed_even_on_a_single_page() {
+    // What a browser prints around a page: date and title above, address and
+    // page counter below. With one page nothing repeats.
+    let mut page = lines_page(&[
+        "The harbour lay quiet under a thin morning mist and",
+        "nobody spoke for a long while.",
+    ]);
+    for (x, y, text) in [
+        (24.0, 822.0, "10.12.26, 09:16"),
+        (300.0, 822.0, "Field Notes"),
+        (24.0, 14.0, "file:///notes/tides.html"),
+        (560.0, 14.0, "1/1"),
+    ] {
+        page.items.push(Item::Line(LineItem {
+            x,
+            y,
+            size: 8.0,
+            word_space: 0.0,
+            segs: vec![Seg::new(Style::Regular, text)],
+        }));
+    }
+    let c = convert(PdfDoc {
+        pages: vec![page],
+        ..Default::default()
+    });
+    assert_eq!(
+        texts(&c.document),
+        vec!["The harbour lay quiet under a thin morning mist and nobody spoke for a long while."]
+    );
+}

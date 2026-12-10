@@ -443,7 +443,7 @@ fn repair_unknown(doc: &PdfDocument, page: usize, chars: Vec<TextChar>) -> Vec<T
     }
     let mut out: Vec<TextChar> = Vec::with_capacity(chars.len());
     let mut prev_repaired = false;
-    for c in &chars {
+    for (i, c) in chars.iter().enumerate() {
         if c.char != UNKNOWN {
             prev_repaired = false;
             out.push(c.clone());
@@ -461,12 +461,24 @@ fn repair_unknown(doc: &PdfDocument, page: usize, chars: Vec<TextChar>) -> Vec<T
             }
             continue;
         };
+        // Room the glyph takes: its reported advance, or the distance to the
+        // next glyph on the line when that is more (advances can be off).
+        let room = match chars.get(i + 1) {
+            Some(n)
+                if (n.origin_y - c.origin_y).abs() < 1.0
+                    && n.origin_x > c.origin_x
+                    && n.origin_x - c.origin_x < 2.0 * c.font_size =>
+            {
+                c.advance_width.max(n.origin_x - c.origin_x)
+            }
+            _ => c.advance_width,
+        };
         let w = known[first].3;
         let mut last = first;
         while last + 1 < known.len()
             && known[last + 1].4 == known[first].4
             && (known[last + 1].3 - w).abs() < 0.01
-            && w * (last + 2 - first) as f32 <= c.advance_width + 0.1
+            && w * (last + 2 - first) as f32 <= room + 0.1
         {
             last += 1;
         }

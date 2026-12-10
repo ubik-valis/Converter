@@ -86,6 +86,8 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
         text: String,
         size: f32,
         isolated: bool,
+        /// In the outermost strip of the page, where only page furniture lives.
+        edge: bool,
     }
     let mut cands: Vec<Cand> = Vec::new();
     for (pi, rows) in pages.iter().enumerate() {
@@ -116,6 +118,7 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
                 text,
                 size: r.size,
                 isolated: nearest > 2.0 * r.size.max(body),
+                edge: r.bottom() < 0.06 * h || r.top() > 0.94 * h,
             });
         }
     }
@@ -135,7 +138,10 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
             .count();
         let repeated = repeats >= 1 && c.size <= 1.05 * body;
         let page_number = is_page_number(&c.text) && c.isolated && c.size <= 1.05 * body;
-        if repeated || page_number {
+        // Small print alone at the very edge of the page is furniture even
+        // when nothing repeats, as on a one-page document.
+        let marginal = c.edge && c.isolated && c.size <= 0.9 * body;
+        if repeated || page_number || marginal {
             remove.push((c.page, c.row));
         }
     }
