@@ -11,7 +11,7 @@ pub mod text;
 
 use crate::Options;
 use crate::ir::{Asset, Block, Document, Inline, Note, TocEntry};
-use crate::pdf::{RawDoc, RawOutline, RawPage};
+use crate::pdf::{RawDoc, RawOutline, RawPage, Role};
 use geometry::{Atom, AtomKind, Item, Line, Region, atoms_of, regions, rows};
 use std::collections::HashMap;
 use text::{
@@ -79,7 +79,7 @@ fn mid(l: &Line) -> f32 {
 // Running headers, footers, page numbers
 // ---------------------------------------------------------------------------
 
-fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
+fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32, tagged: bool) {
     struct Cand {
         page: usize,
         row: usize,
@@ -91,6 +91,8 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
         isolated: bool,
         /// In the outermost strip of the page, where only page furniture lives.
         edge: bool,
+        /// Left out of the tags of a tagged PDF, as page furniture is.
+        untagged: bool,
     }
     let mut cands: Vec<Cand> = Vec::new();
     for (pi, rows) in pages.iter().enumerate() {
@@ -122,11 +124,16 @@ fn remove_furniture(pages: &mut [Vec<Line>], raw: &[RawPage], body: f32) {
                 size: r.size,
                 isolated: nearest > 2.0 * r.size.max(body),
                 edge: r.bottom() < 0.06 * h || r.top() > 0.94 * h,
+                untagged: tagged && r.all(|g| g.tag == 0),
             });
         }
     }
     let mut remove: Vec<(usize, usize)> = Vec::new();
     for c in &cands {
+        if c.untagged {
+            remove.push((c.page, c.row));
+            continue;
+        }
         if c.key.is_empty() {
             continue;
         }
@@ -172,10 +179,18 @@ struct Ctx {
     /// Lines are so far apart that a paragraph gap cannot be told from a
     /// line gap (double spacing, or a document of one-line paragraphs).
     loose: bool,
+    /// The PDF's tags say where paragraphs begin and end.
+    para_tags: bool,
 }
 
 fn breaks_paragraph(cur: &[PLine], l: &Line, right: f32, ctx: &Ctx) -> bool {
     let p = &cur.last().unwrap().line;
+    if ctx.para_tags {
+        let (a, b) = (p.tag(), l.tag());
+        if a > 0 && b > 0 {
+            return a != b;
+        }
+    }
     let em = l.size.max(p.size);
     if (l.size - p.size).abs() > 0.08 * em {
         return true;
@@ -341,6 +356,12 @@ fn segment(region: Region, page: usize, ctx: &Ctx, out: &mut Vec<Unit>) {
 fn can_join(a: &Para, b: &Para, ctx: &Ctx, indent_style: bool) -> bool {
     let la = &a.lines.last().unwrap().line;
     let fb = &b.lines[0].line;
+    if ctx.para_tags {
+        let (ta, tb) = (la.tag(), fb.tag());
+        if ta > 0 && tb > 0 {
+            return ta == tb;
+        }
+    }
     let em = la.size.max(fb.size);
     if (la.size - fb.size).abs() > 0.08 * em {
         return false;
@@ -415,6 +436,8 @@ struct Pre {
     id: Option<String>,
     /// Bytes of list label at the start of the text.
     label_len: usize,
+    /// Heading level given by the PDF's tags; 0 = none.
+    tag_level: u8,
 }
 
 fn plain(inlines: &[Inline]) -> String {
@@ -578,7 +601,31 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         }
     }
 
-    remove_furniture(&mut page_rows, &raw.pages, body);
+    // --- tags ----------------------------------------------------------------
+    let roles = &raw.tags;
+    let role_of = |tag: u32| roles.get((tag as usize).wrapping_sub(1)).copied();
+    let mut lines_per_tag: HashMap<u32, usize> = HashMap::new();
+    for r in page_rows.iter().flatten() {
+        let t = r.tag();
+        if t > 0 {
+            *lines_per_tag.entry(t).or_default() += 1;
+        }
+    }
+    let heading_tags = lines_per_tag
+        .keys()
+        .any(|t| matches!(role_of(*t), Some(Role::Heading(_))));
+    // A producer that tags every line as a paragraph of its own says
+    // nothing about paragraphs.
+    let (mut text_blocks, mut long_blocks) = (0usize, 0usize);
+    for (t, n) in &lines_per_tag {
+        if matches!(role_of(*t), Some(Role::Para | Role::ListItem)) {
+            text_blocks += 1;
+            long_blocks += (*n >= 2) as usize;
+        }
+    }
+    let para_tags = long_blocks * 10 >= text_blocks.max(1);
+
+    remove_furniture(&mut page_rows, &raw.pages, body, !roles.is_empty());
 
     // --- images ------------------------------------------------------------
     let mut assets: Vec<Asset> = Vec::new();
@@ -601,6 +648,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                     mime: img.mime,
                     width: img.px_w,
                     height: img.px_h,
+                    alt: img.alt.clone(),
                 });
                 assets.len() - 1
             });
@@ -698,6 +746,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         ratio,
         body_mono,
         loose: ratio > 1.65,
+        para_tags,
     };
 
     // --- paragraphs --------------------------------------------------------
@@ -762,6 +811,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                 level: 0,
                 id: None,
                 label_len: 0,
+                tag_level: 0,
             }),
             Unit::Image { asset, page } => pres.push(Pre {
                 kind: Kind::Image(asset),
@@ -772,6 +822,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                 level: 0,
                 id: None,
                 label_len: 0,
+                tag_level: 0,
             }),
             Unit::Para(p) => {
                 let page = p.page();
@@ -795,6 +846,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                         level: 0,
                         id: None,
                         label_len: 0,
+                        tag_level: 0,
                     });
                     continue;
                 }
@@ -808,8 +860,20 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                 let n_chars = text.chars().count();
                 let has_letter = text.chars().any(|c| c.is_alphabetic());
                 let all_bold = p.all(|g| g.bold);
-                let big = size >= 1.12 * body && p.lines.len() <= 4 && n_chars <= 300 && has_letter;
-                let bold_head = all_bold
+                // Tags decide what is a heading when the PDF has them.
+                let role = role_of(p.lines[0].line.tag());
+                let tag_head = match role {
+                    Some(Role::Heading(l)) if has_letter && n_chars <= 400 => Some(l),
+                    _ => None,
+                };
+                let tagged_text = heading_tags && role.is_some();
+                let big = !tagged_text
+                    && size >= 1.12 * body
+                    && p.lines.len() <= 4
+                    && n_chars <= 300
+                    && has_letter;
+                let bold_head = !tagged_text
+                    && all_bold
                     && size >= 0.95 * body
                     && p.lines.len() <= 2
                     && n_chars <= 120
@@ -817,7 +881,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                     && !text.ends_with(['.', ',', ';']);
                 let mut kind = Kind::Para;
                 let mut label_len = 0;
-                if big {
+                if tag_head.is_some() || big {
                     kind = Kind::Heading((size * 2.0).round() as i32);
                 } else if bold_head {
                     kind = Kind::Heading(0);
@@ -843,6 +907,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                     level: 0,
                     id: None,
                     label_len,
+                    tag_level: tag_head.unwrap_or(0),
                 });
             }
         }
@@ -852,7 +917,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     let mut sizes: Vec<i32> = pres
         .iter()
         .filter_map(|p| match p.kind {
-            Kind::Heading(k) if k > 0 => Some(k),
+            Kind::Heading(k) if k > 0 && p.tag_level == 0 => Some(k),
             _ => None,
         })
         .collect();
@@ -860,7 +925,9 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     sizes.dedup();
     for p in pres.iter_mut() {
         if let Kind::Heading(k) = p.kind {
-            let lvl = if k > 0 {
+            let lvl = if p.tag_level > 0 {
+                p.tag_level as usize
+            } else if k > 0 {
                 sizes.iter().position(|s| *s == k).unwrap() + 1
             } else {
                 sizes.len() + 1
@@ -908,7 +975,9 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                         i.bold = false;
                     }
                 }
-                p.level = (depth + 1).min(6);
+                if p.tag_level == 0 {
+                    p.level = (depth + 1).min(6);
+                }
             } else if let Some(pg) = e.page {
                 target = pres
                     .iter()

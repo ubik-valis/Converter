@@ -28,6 +28,19 @@ pub fn run(blocks: &[Block], style: &PageStyle, opts: FileOpts) -> Conversion {
     convert_pdf(pdf, &options()).expect("conversion failed")
 }
 
+/// Typeset `blocks` as a tagged PDF and convert it.
+pub fn run_tagged(blocks: &[Block], style: &PageStyle, opts: FileOpts) -> Conversion {
+    let (pages, tags) = typeset::typeset_tagged(blocks, style);
+    let pdf = PdfDoc {
+        pages,
+        tags,
+        opts,
+        ..Default::default()
+    }
+    .build();
+    convert_pdf(pdf, &options()).expect("conversion failed")
+}
+
 /// Same, with bookmarks generated from the headings.
 pub fn run_with_outline(blocks: &[Block], style: &PageStyle, opts: FileOpts) -> Conversion {
     let (pages, heads) = typeset(blocks, style);

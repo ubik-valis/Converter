@@ -19,6 +19,8 @@ pub struct G {
     pub space_before: bool,
     /// Number of the footnote this glyph is a marker for; 0 = none.
     pub note: u32,
+    /// Block of a tagged PDF this glyph belongs to; 0 = none.
+    pub tag: u32,
 }
 
 impl G {
@@ -70,6 +72,23 @@ impl Line {
     }
     pub fn all(&self, f: impl Fn(&G) -> bool) -> bool {
         self.gs.iter().all(f)
+    }
+    /// The tagged block most of this line belongs to; 0 = none.
+    pub fn tag(&self) -> u32 {
+        let mut best = (0u32, 0usize);
+        let mut seen: Vec<(u32, usize)> = Vec::new();
+        for g in self.gs.iter().filter(|g| g.tag > 0) {
+            match seen.iter_mut().find(|(t, _)| *t == g.tag) {
+                Some(e) => e.1 += 1,
+                None => seen.push((g.tag, 1)),
+            }
+        }
+        for (t, n) in seen {
+            if n > best.1 {
+                best = (t, n);
+            }
+        }
+        best.0
     }
 }
 
@@ -176,6 +195,7 @@ pub fn rows(page: &RawPage) -> Vec<Line> {
                 sub: false,
                 space_before: pending_space && !row.is_empty(),
                 note: 0,
+                tag: g.tag,
             });
             pending_space = false;
         }
