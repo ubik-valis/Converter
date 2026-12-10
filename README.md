@@ -53,6 +53,7 @@ It works out what the page *means*, not just where the letters sit.
 | **Reading order** | Two- and three-column pages are read column by column, including headings that span the full width. |
 | **Clean pages** | Running headers, footers and page numbers are recognised by their repetition and removed. No settings to tune per file. |
 | **Structure** | Headings by level, a nested table of contents (from the PDF's bookmarks when it has them), bullet and numbered lists, code blocks with their indentation. |
+| **Tagged PDFs** | Many PDFs from word processors, layout programs and browsers say outright what is a heading, where a paragraph ends and what a picture shows. Converter follows those tags when they cover the text, and falls back to reading the page by its looks when they do not. |
 | **Footnotes** | Notes at the foot of a page are taken out of the text and linked: tap the marker to read the note, tap the note's number to jump back. Readers that support it show the note in a pop-up. |
 | **Tables** | Tables come out as real tables, whether they are drawn with a full grid, with lines above and below only, or with no lines at all. Cells that wrap over several lines stay one cell. |
 | **Formatting** | Bold, italic and monospaced text survive. |
@@ -132,6 +133,7 @@ text in many physical forms, so the expected result is always known exactly.
 |---|---|
 | **Round trip** | 24 ways of encoding a PDF × 9 page layouts = 216 files that must each give back the source text exactly, as a valid EPUB. Font types, text operators, compression, cross-reference styles, rotated pages, columns, headers and footers. |
 | **Scenarios** | One test per feature: inline styles, heading levels and contents, bookmarks, lists, code, every image colour model, covers, metadata, language detection, non-Latin scripts, hyphenation. |
+| **Tagged PDFs** | Headings that look like text and text that looks like a heading, heading levels, paragraphs without gaps or indents, picture descriptions, and tags that must *not* be believed (one per line, or on a fraction of the text). |
 | **Footnotes** | Raised, dotted and plain markers, symbols such as * and †, numbering that restarts on every page, notes under one of two columns, a paragraph that runs on past the notes, and small print or exponents that must *not* become notes. |
 | **Tables** | Grids, row lines only, no lines, wrapped and empty cells, tables inside a column, and things that must *not* become tables (framed pages, separator lines, prose in columns). |
 | **Robustness** | Files that are not PDFs, truncated files, 240 randomly damaged files, pathological structures, protected files. Converter may refuse; it must never crash, hang or write a broken book. |
@@ -157,7 +159,10 @@ cargo test --workspace --no-fail-fast
   marker is on. Notes collected at the end of a chapter or book stay
   ordinary text, a note that continues on the next page is cut in two, and
   markers inside tables are not linked.
-- Pictures have no alternative text.
+- Pictures get alternative text only when the PDF's tags provide it.
+- From a tagged PDF, headings, paragraphs, page furniture and picture
+  descriptions are taken from the tags; reading order, lists and tables are
+  still worked out from the page.
 - A compound word broken at a real hyphen that appears only once in the
   document is joined without its hyphen.
 - Notes about a converted book are in English only.
@@ -184,6 +189,7 @@ What would make the biggest difference, roughly in order:
       author, language, cover and heading levels
 - [x] **Tables** — ruled and aligned tables become real table markup
 - [x] **Linked footnotes** — tap a marker, read the note, jump back
+- [x] **Tagged PDFs** — follow the PDF's own structure where it has one
 - [ ] **Accessibility** — alternative text prompts, page markers and the
       accessibility metadata that EPUB Accessibility 1.1 asks for
 - [ ] **Scanned books** — optional on-device text recognition

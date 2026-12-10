@@ -66,6 +66,8 @@ pub enum Block {
     /// Rows of cells (a line break inside a cell starts a new line in it),
     /// column widths in points, drawn lines, bold first row.
     Table(Vec<Vec<String>>, Vec<f32>, TableLines, bool),
+    /// A block whose tag in a tagged PDF differs from what it looks like.
+    Tagged(&'static str, Box<Block>),
     /// Footnotes at the foot of the current column: marker and text. The
     /// flow moves on to the next column afterwards.
     Footnotes(Vec<(String, String)>, NoteMarks),
@@ -193,9 +195,40 @@ struct Flow<'a> {
     col_top: f32,
     after_heading: bool,
     headings: Vec<HeadingPos>,
+    /// Write tags (a structure tree) for what is typeset.
+    tagging: bool,
+    tags: Vec<TagElem>,
+    open: Option<usize>,
+    next_mcid: u32,
 }
 
 impl Flow<'_> {
+    fn mark(&mut self, idx: usize) {
+        let page = self.pages.len() - 1;
+        let mcid = self.next_mcid;
+        self.next_mcid += 1;
+        self.tags[idx].mcs.push((page, mcid));
+        let role = self.tags[idx].role.clone();
+        self.push(Item::Raw(format!("/{role} <</MCID {mcid}>> BDC")));
+    }
+    fn open_tag(&mut self, role: &str, alt: Option<String>) {
+        if !self.tagging || self.open.is_some() {
+            return;
+        }
+        self.tags.push(TagElem {
+            role: role.to_string(),
+            alt,
+            mcs: vec![],
+        });
+        let idx = self.tags.len() - 1;
+        self.open = Some(idx);
+        self.mark(idx);
+    }
+    fn close_tag(&mut self) {
+        if self.open.take().is_some() {
+            self.push(Item::Raw("EMC".into()));
+        }
+    }
     fn col_w(&self) -> f32 {
         let st = self.st;
         (st.w - st.margin_l - st.margin_r - st.gutter * (st.columns as f32 - 1.0))
@@ -206,6 +239,18 @@ impl Flow<'_> {
     }
     fn new_page(&mut self) {
         let st = self.st;
+        // An element that runs on gets a new piece of marked content.
+        let running = self.open;
+        if running.is_some() && !self.pages.is_empty() {
+            self.push(Item::Raw("EMC".into()));
+        }
+        self.next_mcid = 0;
+        let artifact = |page: &mut Page, on: bool| {
+            if self.tagging {
+                let op = if on { "/Artifact BMC" } else { "EMC" };
+                page.items.push(Item::Raw(op.into()));
+            }
+        };
         let mut page = Page {
             w: st.w,
             h: st.h,
@@ -213,6 +258,7 @@ impl Flow<'_> {
         };
         let n = self.pages.len() + 1;
         if let Some(h) = &st.header {
+            artifact(&mut page, true);
             page.items.push(Item::Line(LineItem {
                 x: st.margin_l,
                 y: st.h - st.margin_t * 0.5,
@@ -220,6 +266,7 @@ impl Flow<'_> {
                 word_space: 0.0,
                 segs: vec![Seg::new(Style::Italic, h.replace("{n}", &n.to_string()))],
             }));
+            artifact(&mut page, false);
         }
         if let Some(f) = &st.footer {
             let t = f.replace("{n}", &n.to_string());
@@ -231,11 +278,15 @@ impl Flow<'_> {
                 word_space: 0.0,
                 segs: vec![Seg::new(Style::Regular, t)],
             }));
+            artifact(&mut page, false);
         }
         self.pages.push(page);
         self.col = 0;
         self.col_top = st.h - st.margin_t;
         self.y = self.col_top;
+        if let Some(idx) = running {
+            self.mark(idx);
+        }
     }
     fn next_col(&mut self) {
         if self.col + 1 < self.st.columns {
@@ -405,7 +456,41 @@ impl Flow<'_> {
 }
 
 pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>) {
+    let (pages, headings, _) = typeset_with(blocks, st, false);
+    (pages, headings)
+}
+
+/// Typeset as a tagged PDF: every block gets the structure element a
+/// careful producer would give it.
+pub fn typeset_tagged(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<TagElem>) {
+    let (pages, _, tags) = typeset_with(blocks, st, true);
+    (pages, tags)
+}
+
+fn role_of(blk: &Block) -> Option<String> {
+    Some(match blk {
+        Block::Title(_) => "H1".to_string(),
+        Block::Heading(l, _) => format!("H{}", (*l).clamp(1, 6)),
+        Block::Para(_) | Block::Centered(..) => "P".to_string(),
+        Block::Bullet(_) | Block::Numbered(..) => "LI".to_string(),
+        Block::Code(_) => "Code".to_string(),
+        Block::Image { .. } => "Figure".to_string(),
+        Block::Tagged(role, _) => role.to_string(),
+        // Tagged cell by cell and note by note.
+        Block::Table(..) | Block::Footnotes(..) | Block::PageBreak => return None,
+    })
+}
+
+fn typeset_with(
+    blocks: &[Block],
+    st: &PageStyle,
+    tagging: bool,
+) -> (Vec<Page>, Vec<HeadingPos>, Vec<TagElem>) {
     let mut f = Flow {
+        tagging,
+        tags: vec![],
+        open: None,
+        next_mcid: 0,
         st,
         pages: vec![],
         col: 0,
@@ -415,8 +500,20 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
         headings: vec![],
     };
     f.new_page();
-    for blk in blocks {
+    for outer in blocks {
+        if let Some(role) = role_of(outer) {
+            let alt = match outer {
+                Block::Image { img, .. } => Some(format!("Description of picture {img}")),
+                _ => None,
+            };
+            f.open_tag(&role, alt);
+        }
+        let blk = match outer {
+            Block::Tagged(_, inner) => inner.as_ref(),
+            other => other,
+        };
         match blk {
+            Block::Tagged(..) => panic!("nested Tagged"),
             Block::PageBreak => f.new_page(),
             Block::Title(t) => {
                 assert!(f.col == 0 && f.at_top(), "Title must start a page");
@@ -554,6 +651,7 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                     bottom = top - h;
                     let mut x = left;
                     for (cell, w) in row.iter().zip(widths) {
+                        f.open_tag(if *bold_header && rn == 0 { "TH" } else { "TD" }, None);
                         for (ln, text) in cell.lines().enumerate() {
                             let style = if *bold_header && rn == 0 {
                                 Style::Bold
@@ -568,6 +666,7 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                                 segs: vec![Seg::new(style, text)],
                             }));
                         }
+                        f.close_tag();
                         if *lines == TableLines::Grid {
                             f.push(rule(x, top, x, bottom));
                         }
@@ -595,7 +694,9 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                 let (size, leading) = (st.body_size * 0.8, st.body_size);
                 let width = f.col_w();
                 let mut lines: Vec<Vec<Seg>> = Vec::new();
+                let mut starts: Vec<usize> = Vec::new();
                 for (label, text) in items {
+                    starts.push(lines.len());
                     let lead = match marks {
                         NoteMarks::Raised => format!("{label} "),
                         NoteMarks::Dotted => format!("{label}. "),
@@ -653,6 +754,10 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                     width: 0.4,
                 });
                 for (n, segs) in lines.into_iter().enumerate() {
+                    if starts.contains(&n) {
+                        f.close_tag();
+                        f.open_tag("P", None);
+                    }
                     f.push(Item::Line(LineItem {
                         x: left,
                         y: top - size * 0.8 - n as f32 * leading,
@@ -661,6 +766,7 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                         segs,
                     }));
                 }
+                f.close_tag();
                 f.next_col();
                 f.after_heading = true;
             }
@@ -675,8 +781,9 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                 f.after_heading = false;
             }
         }
+        f.close_tag();
     }
-    (f.pages, f.headings)
+    (f.pages, f.headings, f.tags)
 }
 
 /// Text of a span list as a reader should see it.
@@ -692,7 +799,12 @@ pub fn plain(spans: &[Span]) -> String {
 pub fn expected(blocks: &[Block]) -> Vec<String> {
     let mut out = Vec::new();
     for blk in blocks {
+        let blk = match blk {
+            Block::Tagged(_, inner) => inner.as_ref(),
+            other => other,
+        };
         match blk {
+            Block::Tagged(..) => {}
             Block::Title(t) | Block::Heading(_, t) | Block::Centered(t, _, _) => {
                 out.push(t.replace(SHY, ""))
             }

@@ -207,8 +207,20 @@ pub struct Outline {
     pub children: Vec<Outline>,
 }
 
+/// One element of the structure tree of a tagged PDF.
+#[derive(Clone, Debug)]
+pub struct TagElem {
+    /// Structure type, e.g. `P` or `H1`.
+    pub role: String,
+    pub alt: Option<String>,
+    /// Marked content of this element: page index and id.
+    pub mcs: Vec<(usize, u32)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PdfDoc {
+    /// Structure elements; a tagged PDF is written when there are any.
+    pub tags: Vec<TagElem>,
     pub pages: Vec<Page>,
     pub images: Vec<ImageSpec>,
     pub info: Vec<(&'static str, String)>,
@@ -1262,6 +1274,9 @@ impl PdfDoc {
             if o.rotate != 0 {
                 let _ = write!(body, " /Rotate {}", o.rotate);
             }
+            if !self.tags.is_empty() {
+                let _ = write!(body, " /StructParents {i}");
+            }
             let _ = write!(body, " /Contents {contents_ref} >>");
             w.set(page_ids[i], body);
         }
@@ -1286,6 +1301,58 @@ impl PdfDoc {
                 format!("<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {count} >>"),
             );
             let _ = write!(catalog, " /Outlines {root} 0 R");
+        }
+        if !self.tags.is_empty() {
+            let tree = w.alloc();
+            let document = w.alloc();
+            let ids: Vec<usize> = self.tags.iter().map(|_| w.alloc()).collect();
+            let mut per_page: Vec<Vec<(u32, usize)>> = vec![Vec::new(); self.pages.len()];
+            for (t, id) in self.tags.iter().zip(&ids) {
+                let mut kids = String::new();
+                for (page, mcid) in &t.mcs {
+                    let _ = write!(
+                        kids,
+                        "<< /Type /MCR /Pg {} 0 R /MCID {mcid} >> ",
+                        page_ids[*page]
+                    );
+                    per_page[*page].push((*mcid, *id));
+                }
+                let mut body = format!(
+                    "<< /Type /StructElem /S /{} /P {document} 0 R /K [{kids}]",
+                    t.role
+                );
+                if let Some((page, _)) = t.mcs.first() {
+                    let _ = write!(body, " /Pg {} 0 R", page_ids[*page]);
+                }
+                if let Some(alt) = &t.alt {
+                    let _ = write!(body, " /Alt {}", pdf_text_string(alt));
+                }
+                body.push_str(" >>");
+                w.set(*id, body);
+            }
+            let kids: String = ids.iter().map(|k| format!("{k} 0 R ")).collect();
+            w.set(
+                document,
+                format!("<< /Type /StructElem /S /Document /P {tree} 0 R /K [{kids}] >>"),
+            );
+            let mut nums = String::new();
+            for (i, list) in per_page.iter_mut().enumerate() {
+                list.sort();
+                let refs: String = list.iter().map(|(_, id)| format!("{id} 0 R ")).collect();
+                let _ = write!(nums, "{i} [{refs}] ");
+            }
+            let parents = w.add(format!("<< /Nums [{nums}] >>"));
+            w.set(
+                tree,
+                format!(
+                    "<< /Type /StructTreeRoot /K {document} 0 R /ParentTree {parents} 0 R /ParentTreeNextKey {} >>",
+                    self.pages.len()
+                ),
+            );
+            let _ = write!(
+                catalog,
+                " /MarkInfo << /Marked true >> /StructTreeRoot {tree} 0 R"
+            );
         }
         catalog.push_str(" >>");
         let root = w.add(catalog);

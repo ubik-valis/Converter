@@ -6,7 +6,9 @@ use pdf_oxide::elements::PathOperation;
 use pdf_oxide::extractors::images::{ColorSpace, ImageData};
 use pdf_oxide::layout::TextChar;
 use pdf_oxide::object::Object;
+use pdf_oxide::structure::{StructChild, StructElem, StructType};
 use pdf_oxide::{Destination, OutlineItem, PdfDocument};
+use std::collections::HashMap;
 
 /// One glyph, in display coordinates: origin top-left, y grows downwards,
 /// unit is the PDF point, page rotation already applied.
@@ -22,10 +24,26 @@ pub struct Glyph {
     pub bold: bool,
     pub italic: bool,
     pub mono: bool,
+    /// Block this glyph belongs to in a tagged PDF: index + 1 into
+    /// [`RawDoc::tags`], 0 when untagged.
+    pub tag: u32,
+}
+
+/// What a tagged PDF says a block of text is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Level 1 to 6; 0 when the tag gives none.
+    Heading(u8),
+    Para,
+    ListItem,
+    Cell,
+    Other,
 }
 
 #[derive(Clone, Debug)]
 pub struct RawImage {
+    /// Description from the PDF's tags.
+    pub alt: Option<String>,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -70,6 +88,138 @@ pub struct RawDoc {
     pub outline: Vec<RawOutline>,
     pub pages: Vec<RawPage>,
     pub warnings: Vec<String>,
+    /// Blocks of a tagged PDF, in logical order; empty when the PDF is not
+    /// tagged or its tags cover too little of the text to be trusted.
+    pub tags: Vec<Role>,
+}
+
+/// The structure tree of a tagged PDF, flattened to what layout needs.
+#[derive(Default)]
+struct Tagging {
+    roles: Vec<Role>,
+    /// (page, marked-content id) -> index + 1 into `roles`.
+    block_of: HashMap<(u32, u32), u32>,
+    /// Pictures in logical order: the page each is on.
+    figures: Vec<Option<u32>>,
+}
+
+/// `/Alt` of every `Figure` element, in the order of the structure tree.
+/// (The engine's own tree does not carry it.)
+fn figure_alts(doc: &PdfDocument) -> Vec<Option<String>> {
+    fn walk(
+        doc: &PdfDocument,
+        node: &Object,
+        depth: usize,
+        budget: &mut usize,
+        out: &mut Vec<Option<String>>,
+    ) {
+        if depth > 200 || *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let Ok(node) = doc.resolve_object(node) else {
+            return;
+        };
+        if let Some(list) = node.as_array() {
+            for k in list {
+                walk(doc, k, depth + 1, budget, out);
+            }
+            return;
+        }
+        let Some(d) = node.as_dict() else { return };
+        let Some(kind) = d.get("S").and_then(|s| doc.resolve_object(s).ok()) else {
+            return;
+        };
+        if kind.as_name() == Some("Figure") {
+            let alt = d
+                .get("Alt")
+                .and_then(|a| doc.resolve_object(a).ok())
+                .and_then(|a| a.as_string().map(decode_text))
+                .map(|a| a.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|a| !a.is_empty());
+            out.push(alt);
+        }
+        if let Some(k) = d.get("K") {
+            walk(doc, k, depth + 1, budget, out);
+        }
+    }
+    let mut out = Vec::new();
+    let root = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.as_dict().and_then(|c| c.get("StructTreeRoot").cloned()))
+        .and_then(|r| doc.resolve_object(&r).ok());
+    if let Some(k) = root
+        .as_ref()
+        .and_then(|r| r.as_dict())
+        .and_then(|r| r.get("K"))
+    {
+        walk(doc, k, 0, &mut 500_000, &mut out);
+    }
+    out
+}
+
+fn tagging(doc: &PdfDocument) -> Option<Tagging> {
+    let info = doc.mark_info().ok()?;
+    if !info.is_structure_reliable() {
+        return None;
+    }
+    let tree = doc.structure_tree().ok()??;
+    fn first_page(e: &StructElem) -> Option<u32> {
+        e.page.or_else(|| {
+            e.children.iter().find_map(|c| match c {
+                StructChild::MarkedContentRef { page, .. } => Some(*page),
+                StructChild::StructElem(k) => first_page(k),
+                StructChild::ObjectRef(..) => None,
+            })
+        })
+    }
+    fn walk(e: &StructElem, block: u32, depth: usize, t: &mut Tagging) {
+        if depth > 200 || t.roles.len() > 2_000_000 {
+            return;
+        }
+        let role = match &e.struct_type {
+            StructType::H => Some(Role::Heading(0)),
+            StructType::P => Some(Role::Para),
+            StructType::LI => Some(Role::ListItem),
+            StructType::TD | StructType::TH => Some(Role::Cell),
+            StructType::Figure | StructType::Formula | StructType::Code => Some(Role::Other),
+            StructType::Custom(name) => match name.as_str() {
+                "Title" => Some(Role::Heading(0)),
+                "Caption" | "TOCI" => Some(Role::Para),
+                _ => None,
+            },
+            other => other.heading_level().map(Role::Heading),
+        };
+        if e.struct_type == StructType::Figure {
+            t.figures.push(first_page(e));
+        }
+        // The outermost block wins: a list item keeps its label and body
+        // together, a table cell its paragraphs.
+        let block = match role {
+            Some(r) if block == 0 => {
+                t.roles.push(r);
+                t.roles.len() as u32
+            }
+            _ => block,
+        };
+        for c in &e.children {
+            match c {
+                StructChild::StructElem(k) => walk(k, block, depth + 1, t),
+                StructChild::MarkedContentRef { mcid, scope, .. } => {
+                    if let (Some(page), true) = (scope.page(), block > 0) {
+                        t.block_of.entry((page, *mcid)).or_insert(block);
+                    }
+                }
+                StructChild::ObjectRef(..) => {}
+            }
+        }
+    }
+    let mut t = Tagging::default();
+    for e in &tree.root_elements {
+        walk(e, 0, 0, &mut t);
+    }
+    (!t.block_of.is_empty()).then_some(t)
 }
 
 fn decode_text(bytes: &[u8]) -> String {
@@ -245,6 +395,7 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
         out.outline = outline(&doc, &items, 0);
     }
 
+    let tagged = tagging(&doc);
     let mut rotated_dropped = 0usize;
     let mut failed_pages = 0usize;
     for pi in 0..n {
@@ -300,6 +451,10 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                         continue;
                     }
                     let (nb, ni, nm) = font_flags(&c.font_name);
+                    let tag = match (&tagged, c.mcid) {
+                        (Some(t), Some(m)) => t.block_of.get(&(pi as u32, m)).copied().unwrap_or(0),
+                        _ => 0,
+                    };
                     page.glyphs.push(Glyph {
                         ch: c.char,
                         x,
@@ -313,6 +468,7 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                         bold: nb || (c.font_weight as u16) >= 600,
                         italic: ni || c.is_italic,
                         mono: nm || c.is_monospace,
+                        tag,
                     });
                 }
             }
@@ -432,6 +588,7 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                         bold: false,
                         italic: false,
                         mono: false,
+                        tag: first.tag,
                     });
                 }
             }
@@ -468,6 +625,7 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                     continue;
                 }
                 page.images.push(RawImage {
+                    alt: None,
                     x,
                     y,
                     w,
@@ -480,6 +638,46 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
             }
         }
         out.pages.push(page);
+    }
+    if let Some(t) = tagged {
+        let alts = figure_alts(&doc);
+        let described: Vec<(u32, String)> = if alts.len() == t.figures.len() {
+            t.figures
+                .iter()
+                .zip(alts)
+                .filter_map(|(p, a)| Some(((*p)?, a?)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Tags are only worth following when they cover the text; page
+        // headers and footers are legitimately left out.
+        let (mut all, mut with) = (0usize, 0usize);
+        for g in out.pages.iter().flat_map(|p| p.glyphs.iter()) {
+            all += 1;
+            with += (g.tag > 0) as usize;
+        }
+        if all > 0 && with * 5 >= all * 4 {
+            out.tags = t.roles;
+        } else {
+            for g in out.pages.iter_mut().flat_map(|p| p.glyphs.iter_mut()) {
+                g.tag = 0;
+            }
+        }
+        // Descriptions go to the pictures of their page, in order, when
+        // the two lists match up.
+        for (pi, page) in out.pages.iter_mut().enumerate() {
+            let alts: Vec<&String> = described
+                .iter()
+                .filter(|(p, _)| *p as usize == pi)
+                .map(|(_, a)| a)
+                .collect();
+            if !alts.is_empty() && alts.len() == page.images.len() {
+                for (img, alt) in page.images.iter_mut().zip(alts) {
+                    img.alt = Some(alt.clone());
+                }
+            }
+        }
     }
     if rotated_dropped > 0 {
         out.warnings.push(format!(

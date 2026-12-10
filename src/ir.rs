@@ -96,6 +96,8 @@ pub struct Asset {
     pub mime: &'static str,
     pub width: u32,
     pub height: u32,
+    /// Description for readers who cannot see the picture.
+    pub alt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

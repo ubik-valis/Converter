@@ -387,9 +387,11 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
             }
             Block::Image { asset } => {
                 if let Some(f) = asset_file.get(asset) {
+                    let alt = doc.assets[*asset].alt.as_deref().unwrap_or("");
                     let _ = writeln!(
                         body,
-                        "<div class=\"figure\"><img src=\"{f}\" alt=\"\"/></div>"
+                        "<div class=\"figure\"><img src=\"{f}\" alt=\"{}\"/></div>",
+                        esc(alt)
                     );
                 } else {
                     continue;
