@@ -23,7 +23,11 @@ First public version.
 - Scanned pages are read by text recognition that ships inside the app
   (PP-OCRv6, with PP-OCRv5 readers for Cyrillic, Greek, Arabic, Korean,
   Devanagari and Thai) and runs on the device. Crooked pages are
-  straightened first. A layout model (PP-DocLayoutV4) keeps
+  straightened first.
+- Pages whose text is there but cannot be decoded (it copies as scrambled
+  letters or empty boxes) are drawn as pictures and read by the same text
+  recognition. Scrambled text that looks like ordinary words in another
+  alphabet is not noticed. A layout model (PP-DocLayoutV4) keeps
   pictures, formulas and tables of a scanned page as pictures and leaves
   out running heads and page numbers. On macOS the system's recognition is
   used as well. Pages the recognition is unsure about are flagged or left

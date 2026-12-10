@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 flate2 = "1.1.11"
-pdf_oxide = "0.3.78"
+pdf_oxide = { version = "0.3.78", features = ["rendering"] }
 unicode-normalization = "0.1.26"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 ndarray = "0.17"

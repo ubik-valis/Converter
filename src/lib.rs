@@ -67,7 +67,7 @@ pub fn pdf_to_document_with(
     opts: &Options,
     recognizer: Option<&dyn ocr::Recognizer>,
 ) -> Result<(ir::Document, Vec<quality::Issue>), Error> {
-    let mut raw = pdf::load(bytes)?;
+    let mut raw = pdf::load_with(bytes, recognizer.is_some())?;
     if let Some(rec) = recognizer {
         ocr::apply(&mut raw, rec);
     }

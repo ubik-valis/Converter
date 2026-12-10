@@ -243,6 +243,9 @@ What would make the biggest difference, roughly in order:
       accessibility metadata that EPUB Accessibility 1.1 asks for
 - [x] **Scanned books** — text recognition and page layout with bundled
       models on every system, plus the system's recognition on macOS
+- [x] **Pages whose text cannot be decoded** (fonts without a character
+      mapping, text that copies as scrambled letters) are drawn and read
+      like scans; needs the models or a Mac
 - [ ] **Scanned books: more scripts** — Hebrew, Armenian, Georgian, Tamil
       and others; better Arabic on worn pages
 - [ ] **Scanned tables and formulas** — rebuilt instead of kept as pictures

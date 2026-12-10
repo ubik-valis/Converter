@@ -246,10 +246,29 @@ fn hangs(text: &str) -> bool {
 
 /// The pictures, formulas and tables of a scanned page, cut out of it.
 fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
-    let keep: Vec<&Region> = regions
+    // The layout sometimes names one thing twice (a chart and the picture
+    // it is): parts that mostly cover each other become one.
+    let mut keep: Vec<Region> = Vec::new();
+    for r in regions
         .iter()
         .filter(|r| matches!(r.kind, Kind::Picture | Kind::Formula | Kind::Table))
-        .collect();
+    {
+        let area = |r: &Region| (r.x1 - r.x0).max(0.0) * (r.y1 - r.y0).max(0.0);
+        let same = keep.iter_mut().find(|k| {
+            let shared = (k.x1.min(r.x1) - k.x0.max(r.x0)).max(0.0)
+                * (k.y1.min(r.y1) - k.y0.max(r.y0)).max(0.0);
+            shared > 0.6 * area(k).min(area(r))
+        });
+        match same {
+            Some(k) => {
+                k.x0 = k.x0.min(r.x0);
+                k.y0 = k.y0.min(r.y0);
+                k.x1 = k.x1.max(r.x1);
+                k.y1 = k.y1.max(r.y1);
+            }
+            None => keep.push(r.clone()),
+        }
+    }
     if keep.is_empty() {
         return Vec::new();
     }
@@ -324,7 +343,27 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     // (page, picture, lines, regions)
     let mut read: Vec<(usize, usize, Vec<Line>, Vec<Region>)> = Vec::new();
     let mut shaky = 0usize;
-    for (pi, page) in raw.pages.iter().enumerate() {
+    // Pages whose own text cannot be decoded were drawn as pictures. Where
+    // the picture can be read, it takes the place of everything on the page.
+    let mut redrawn = 0usize;
+    let mut drawn: Vec<Option<(RawImage, Page)>> = Vec::new();
+    for page in &mut raw.pages {
+        let seen = page.drawn.take().and_then(|img| {
+            let seen = rec.recognize(&img.data).ok()?;
+            (seen.sure >= SHAKY).then_some((img, seen))
+        });
+        drawn.push(seen);
+    }
+    for (pi, was_drawn) in drawn.into_iter().enumerate() {
+        let page = &mut raw.pages[pi];
+        if let Some((img, _)) = &was_drawn {
+            page.glyphs.clear();
+            page.rules.clear();
+            page.shapes = 0;
+            page.images = vec![img.clone()];
+            redrawn += 1;
+        }
+        let page = &raw.pages[pi];
         let letters = page
             .glyphs
             .iter()
@@ -343,8 +382,12 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         else {
             continue;
         };
-        let Ok(seen) = rec.recognize(&img.data) else {
-            continue;
+        let seen = match was_drawn {
+            Some((_, seen)) => seen,
+            None => match rec.recognize(&img.data) {
+                Ok(seen) => seen,
+                Err(_) => continue,
+            },
         };
         if seen.sure < USABLE {
             continue;
@@ -452,6 +495,7 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         }
     }
     raw.recognized_pages = read.len();
+    raw.redrawn_pages = redrawn.min(read.len());
     raw.unsure_pages = shaky.min(read.len());
     read.len()
 }

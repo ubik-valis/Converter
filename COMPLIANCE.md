@@ -165,3 +165,10 @@ texts, licences or third-party rights. Newest first.
   were never affected. The models are now pinned to the processor on every
   system, all six script readers are shipped, and the documented figures
   are the re-measured ones.
+- **2026-12-10, drawing pages:** the PDF library's page-drawing feature is
+  switched on (pdf_oxide `rendering`), to read pages whose text cannot be
+  decoded with the same on-device text recognition. Rule: licences (only
+  permissive code), AI Act transparency. Decision: 17 new components, all
+  MIT, Apache-2.0, BSD or Zlib, listed in THIRD-PARTY-NOTICES.txt; nothing
+  leaves the computer; the result says which pages were read this way
+  (notice "redrawn").

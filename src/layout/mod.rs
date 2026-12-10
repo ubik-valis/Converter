@@ -612,8 +612,7 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     let (mut bad, mut total_chars) = (0usize, 0usize);
     for g in page_rows.iter().flatten().flat_map(|r| r.gs.iter()) {
         total_chars += 1;
-        let c = g.ch as u32;
-        if g.ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000 {
+        if crate::pdf::undecodable(g.ch) {
             bad += 1;
         }
     }
@@ -1247,8 +1246,21 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     } else if text_chars == 0 {
         warnings.push(Issue::poor("no-text", "No text was found in this PDF."));
     }
-    if raw.recognized_pages > 0 {
-        let n = raw.recognized_pages;
+    if raw.redrawn_pages > 0 {
+        let n = raw.redrawn_pages;
+        warnings.push(Issue::check(
+            "redrawn",
+            format!(
+                "The text of {} page{} could not be decoded, so {} read from {} picture by automatic text recognition on this computer. Expect some misread words, and no bold or italic.",
+                n,
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "it was" } else { "they were" },
+                if n == 1 { "its" } else { "their" },
+            ),
+        ));
+    }
+    if raw.recognized_pages > raw.redrawn_pages {
+        let n = raw.recognized_pages - raw.redrawn_pages;
         warnings.push(Issue::check(
             "recognized",
             format!(

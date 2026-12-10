@@ -75,6 +75,9 @@ pub struct RawPage {
     pub shapes: usize,
     /// Set by layout analysis when it flips a right-to-left page.
     pub mirrored: bool,
+    /// The page drawn as a picture, when its text cannot be decoded and
+    /// text recognition may read it instead.
+    pub drawn: Option<RawImage>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +101,9 @@ pub struct RawDoc {
     pub tags: Vec<Role>,
     /// Pages whose text was read off a picture by text recognition.
     pub recognized_pages: usize,
+    /// How many of those were not scans: their text could not be decoded,
+    /// so they were drawn and read from the picture.
+    pub redrawn_pages: usize,
     /// Of those, pages the recogniser was not sure about.
     pub unsure_pages: usize,
 }
@@ -340,15 +346,45 @@ impl Xform {
 
 /// Read a PDF into the raw page model.
 pub fn load(bytes: Vec<u8>) -> Result<RawDoc, Error> {
+    load_with(bytes, false)
+}
+
+/// A character the PDF's fonts give no meaning to.
+pub(crate) fn undecodable(ch: char) -> bool {
+    let c = ch as u32;
+    ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000
+}
+
+/// Like [`load`]; with `draw`, pages whose text cannot be decoded are also
+/// drawn as pictures, for text recognition to read.
+pub fn load_with(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
     // The engine is defensive, but a panic on hostile input must never take
     // the caller down with it.
-    match std::panic::catch_unwind(move || load_inner(bytes)) {
+    match std::panic::catch_unwind(move || load_inner(bytes, draw)) {
         Ok(r) => r,
         Err(_) => Err(Error::Internal("the PDF engine failed on this file".into())),
     }
 }
 
-fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
+/// The page as a picture, sharp enough to read.
+fn draw_page(doc: &PdfDocument, pi: usize, width: f32, height: f32) -> Option<RawImage> {
+    let mut opts = pdf_oxide::rendering::RenderOptions::default();
+    opts.dpi = 200;
+    let r = pdf_oxide::rendering::render_page(doc, pi, &opts).ok()?;
+    Some(RawImage {
+        alt: None,
+        x: 0.0,
+        y: 0.0,
+        w: width,
+        h: height,
+        data: r.data,
+        mime: "image/png",
+        px_w: r.width,
+        px_h: r.height,
+    })
+}
+
+fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
     if !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         return Err(Error::InvalidPdf("missing PDF header".into()));
     }
@@ -647,6 +683,19 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                     px_w,
                     px_h,
                 });
+            }
+        }
+        if draw {
+            let spaces = page.glyphs.iter().filter(|g| g.ch.is_whitespace()).count();
+            let marks = page.glyphs.iter().filter(|g| !g.ch.is_whitespace());
+            let (bad, all) = marks.fold((0usize, 0usize), |(b, a), g| {
+                (b + undecodable(g.ch) as usize, a + 1)
+            });
+            // Either most of it is unknown, or a good part is and the rest
+            // runs on without a single space: letters taken for others.
+            let lost = bad * 3 > all || (bad * 10 > all && spaces * 20 < all);
+            if all >= 20 && lost {
+                page.drawn = draw_page(&doc, pi, width, height);
             }
         }
         out.pages.push(page);
