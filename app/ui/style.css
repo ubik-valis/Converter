@@ -9,6 +9,8 @@
   --ok: #1d6b3c;
   --bad: #a3271f;
   --bad-soft: #fbeceb;
+  --warn: #7a5200;
+  --warn-soft: #fbf3df;
   --radius: 12px;
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
@@ -26,6 +28,8 @@
     --ok: #74cf97;
     --bad: #ff9d94;
     --bad-soft: #3a2422;
+    --warn: #f0c668;
+    --warn-soft: #362d17;
   }
 }
 
@@ -209,3 +213,26 @@ dialog form.two { justify-content: flex-end; gap: 8px; }
 .book table { border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
 .book th, .book td { border: 1px solid var(--line); padding: 0.25em 0.45em; text-align: left; vertical-align: top; }
 .book .notes { margin-top: 2em; padding-top: 0.6em; border-top: 1px solid var(--line); font-size: 0.9em; }
+
+/* --- folders, progress and books to check ------------------------------------ */
+.drop-more { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; font-size: 13.5px; }
+.has-items .drop-more .muted { display: none; }
+.has-items .drop-more { justify-content: flex-start; margin-top: -6px; }
+.notice { padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
+.list-head { gap: 10px; }
+.list-head h2 { flex: none; }
+.summary { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#progress { width: 72px; height: 6px; accent-color: var(--accent); flex: none; }
+#problems[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+.only-problems .row:not([data-problem]) { display: none; }
+
+/* A book to check: an exclamation mark instead of the tick, and words in the status line. */
+.row[data-quality="check"] .state, .row[data-quality="poor"] .state { border-color: var(--warn); background: var(--warn); }
+.row[data-quality="check"] .state::after, .row[data-quality="poor"] .state::after {
+  content: "!"; position: absolute; inset: 0; border: 0; transform: none; width: auto; height: auto;
+  display: grid; place-items: center; color: var(--surface); font-weight: 800; font-size: 13px; line-height: 1;
+}
+.row[data-quality="check"] .status, .row[data-quality="poor"] .status { color: var(--warn); }
+.row[data-quality="poor"] { border-color: var(--warn); background: var(--warn-soft); }
+.row[data-quality="poor"] .state, .row[data-quality="poor"] .state { border-color: var(--bad); background: var(--bad); }
+.row[data-quality="poor"] .status { color: var(--bad); }

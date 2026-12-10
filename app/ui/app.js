@@ -39,10 +39,15 @@ function render(item) {
   if (item.state === "waiting") status.textContent = t.waiting;
   if (item.state === "working") status.textContent = t.working;
   if (item.state === "failed") status.textContent = item.error;
+  delete el.dataset.quality;
+  el.toggleAttribute("data-problem", item.state === "failed" || (item.state === "done" && item.result.quality !== "good"));
   if (item.state === "done") {
     const r = item.result;
+    el.dataset.quality = r.quality;
+    const verdict = { good: t.done, check: t.doneCheck, poor: t.donePoor }[r.quality] || t.done;
     const title = r.title && r.title + ".pdf" !== item.name ? r.title : "";
-    status.textContent = [t.done, title, t.doneDetail(r.chapters, r.images)].filter(Boolean).join(" · ");
+    status.textContent = [verdict, title, t.doneDetail(r.chapters, r.images)].filter(Boolean).join(" · ");
+    notes.open = r.quality === "poor";
     reveal.hidden = false;
     review.hidden = false;
     if (r.warnings.length) {
@@ -58,12 +63,33 @@ function refresh() {
   $("list-wrap").hidden = items.length === 0;
   document.body.classList.toggle("has-items", items.length > 0);
   $("clear").hidden = !items.some((i) => i.state === "done" || i.state === "failed");
+  const count = (f) => items.filter(f).length;
+  const s = {
+    total: items.length,
+    done: count((i) => i.state === "done"),
+    check: count((i) => i.state === "done" && i.result.quality !== "good"),
+    failed: count((i) => i.state === "failed"),
+  };
+  $("summary").textContent = items.length > 1 ? t.summary(s) : "";
+  const open = count((i) => i.state === "waiting" || i.state === "working");
+  $("progress").hidden = open === 0 || items.length < 2;
+  $("progress").value = items.length ? (s.done + s.failed) / items.length : 0;
+  const problems = s.check + s.failed;
+  if (!problems) setProblemsOnly(false);
+  $("problems").hidden = problems === 0 || problems === items.length;
 }
 
-function add(path) {
+function setProblemsOnly(on) {
+  $("problems").setAttribute("aria-pressed", String(on));
+  $("list").classList.toggle("only-problems", on);
+}
+
+function add(found) {
+  const { path, root } = found;
   if (items.some((i) => i.path === path && (i.state === "waiting" || i.state === "working"))) return;
   const el = $("row").content.firstElementChild.cloneNode(true);
-  const item = { id: nextId++, path, name: baseName(path), state: "waiting", el };
+  const item = { id: nextId++, path, root, name: found.name || baseName(path), state: "waiting", el };
+  el.querySelector(".name").title = path;
   el.querySelector(".reveal").textContent = t.reveal;
   el.querySelector(".reveal").addEventListener("click", () => tauri.opener.revealItemInDir(item.result.output));
   el.querySelector(".review").textContent = t.review;
@@ -86,8 +112,24 @@ function add(path) {
   render(item);
 }
 
-function addAll(paths) {
-  for (const p of paths || []) add(p);
+function notice(text) {
+  $("notice").textContent = text;
+  $("notice").hidden = !text;
+  if (text) announce(text);
+}
+
+/** Files are taken as they are; folders are searched for PDFs by the backend. */
+async function addAll(paths) {
+  if (!paths || !paths.length) return;
+  notice(t.searching);
+  let dropped;
+  try {
+    dropped = await tauri.core.invoke("dropped", { paths });
+  } catch {
+    dropped = { found: paths.map((path) => ({ path, name: baseName(path), root: null })), empty: [] };
+  }
+  notice(dropped.empty.map(t.emptyFolder).join(" "));
+  for (const f of dropped.found) add(f);
   refresh();
   work();
 }
@@ -101,7 +143,7 @@ async function work() {
     item.state = "working";
     render(item);
     try {
-      item.result = await tauri.core.invoke("convert", { input: item.path, outDir });
+      item.result = await tauri.core.invoke("convert", { input: item.path, outDir, root: item.root });
       item.state = "done";
       announce(t.announceDone(item.name));
     } catch (e) {
@@ -278,6 +320,13 @@ $("drop").addEventListener("click", async () => {
   const picked = await tauri.dialog.open({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   addAll(Array.isArray(picked) ? picked : picked ? [picked] : []);
 });
+
+$("pick-folder").addEventListener("click", async () => {
+  const dir = await tauri.dialog.open({ directory: true, recursive: true });
+  if (typeof dir === "string") addAll([dir]);
+});
+
+$("problems").addEventListener("click", () => setProblemsOnly($("problems").getAttribute("aria-pressed") !== "true"));
 
 $("dest").addEventListener("click", async () => {
   // A second click on a chosen folder goes back to the default.

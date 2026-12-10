@@ -32,10 +32,21 @@
     <span class="drop-title" data-t="dropTitle"></span>
     <span class="drop-sub" data-t="dropSub"></span>
   </button>
+  <p class="drop-more">
+    <button id="pick-folder" class="quiet" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.8 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M10 9v4M8 11h4"/></svg>
+      <span data-t="pickFolder"></span>
+    </button>
+    <span class="muted" data-t="folderHint"></span>
+  </p>
+  <p id="notice" class="notice" role="status" hidden></p>
 
   <section id="list-wrap" hidden aria-labelledby="list-title">
     <div class="list-head">
       <h2 id="list-title" data-t="listTitle"></h2>
+      <span id="summary" class="summary"></span>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <button id="problems" class="quiet" type="button" aria-pressed="false" data-t="problemsOnly" hidden></button>
       <button id="clear" class="quiet" type="button" data-t="clear"></button>
     </div>
     <ul id="list"></ul>

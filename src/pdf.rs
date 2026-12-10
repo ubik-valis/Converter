@@ -70,6 +70,9 @@ pub struct RawPage {
     pub glyphs: Vec<Glyph>,
     pub images: Vec<RawImage>,
     pub rules: Vec<Rule>,
+    /// Drawn shapes that are not straight lines: parts of charts and
+    /// diagrams, backgrounds, text set as outlines.
+    pub shapes: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -496,6 +499,9 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
                     }
                 };
                 let b = &p.bbox;
+                if b.width > 3.0 && b.height > 3.0 {
+                    page.shapes += 1;
+                }
                 if b.width <= 3.0 || b.height <= 3.0 {
                     add(b.x, b.y, b.x + b.width, b.y + b.height);
                 } else if p.stroke_color.is_some() && p.fill_color.is_none() {

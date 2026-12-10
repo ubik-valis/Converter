@@ -12,6 +12,7 @@ pub mod text;
 use crate::Options;
 use crate::ir::{Asset, Block, Document, Inline, Note, TocEntry};
 use crate::pdf::{RawDoc, RawOutline, RawPage, Role};
+use crate::quality::{self, Facts, Issue};
 use geometry::{Atom, AtomKind, Item, Line, Region, atoms_of, regions, rows};
 use std::collections::HashMap;
 use text::{
@@ -571,8 +572,12 @@ fn clean_title(t: &str) -> Option<String> {
 }
 
 /// Turn the raw page model into a document.
-pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
-    let mut warnings = raw.warnings.clone();
+pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
+    let mut warnings: Vec<Issue> = raw
+        .warnings
+        .iter()
+        .map(|w| Issue::check("pdf", w.clone()))
+        .collect();
     let n_pages = raw.pages.len();
 
     // --- rows, body font ---------------------------------------------------
@@ -626,6 +631,12 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     let para_tags = long_blocks * 10 >= text_blocks.max(1);
 
     remove_furniture(&mut page_rows, &raw.pages, body, !roles.is_empty());
+    let source_letters = page_rows
+        .iter()
+        .flatten()
+        .flat_map(|r| r.gs.iter())
+        .filter(|g| g.ch.is_alphanumeric())
+        .count();
 
     // --- images ------------------------------------------------------------
     let mut assets: Vec<Asset> = Vec::new();
@@ -686,6 +697,15 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         }
         page_tables.push(here);
     }
+    // Pages whose drawn shapes are explained neither by a table (cell
+    // shading) nor by being a handful of boxes and backgrounds.
+    let drawing_pages: Vec<usize> = raw
+        .pages
+        .iter()
+        .enumerate()
+        .filter(|(pi, p)| p.shapes >= 40 && page_tables[*pi].is_empty())
+        .map(|(pi, _)| pi + 1)
+        .collect();
 
     // --- regions -----------------------------------------------------------
     let mut page_regions: Vec<Vec<Region>> = Vec::new();
@@ -1173,32 +1193,34 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         i += 1;
     }
 
-    // --- warnings -----------------------------------------------------------
+    // --- problems ------------------------------------------------------------
     let text_chars: usize = blocks.iter().map(|b| b.text().chars().count()).sum();
     if text_chars < 20 * n_pages && full_page_images * 2 >= n_pages {
-        warnings.push(
-            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images."
-                .to_string(),
-        );
+        warnings.push(Issue::poor(
+            "scan",
+            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images.",
+        ));
     } else if text_chars == 0 {
-        warnings.push("No text was found in this PDF.".to_string());
+        warnings.push(Issue::poor("no-text", "No text was found in this PDF."));
     }
     if bad > 0 {
         if bad * 3 > total_chars {
-            warnings.push(
-                "Most of the text in this PDF cannot be decoded (its fonts carry no character mapping). The result will be unreadable."
-                    .to_string(),
-            );
+            warnings.push(Issue::poor(
+                "undecodable",
+                "Most of the text in this PDF cannot be decoded (its fonts carry no character mapping). The result will be unreadable.",
+            ));
         } else {
-            warnings.push(format!(
-                "{bad} characters could not be decoded and may show as symbols."
+            warnings.push(Issue::check(
+                "undecodable",
+                format!("{bad} characters could not be decoded and may show as symbols."),
             ));
         }
     }
     if rtl * 5 > total_chars.max(1) {
-        warnings.push(
-            "Right-to-left text is not fully supported yet; word order may be wrong.".to_string(),
-        );
+        warnings.push(Issue::check(
+            "right-to-left",
+            "Right-to-left text is not fully supported yet; word order may be wrong.",
+        ));
     }
 
     let doc = Document {
@@ -1212,5 +1234,13 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         cover,
         notes,
     };
+    warnings.extend(quality::assess(
+        &doc,
+        &Facts {
+            pages: n_pages,
+            source_letters,
+            drawing_pages,
+        },
+    ));
     (doc, warnings)
 }
