@@ -5,6 +5,7 @@
 //! classification, table of contents.
 
 pub mod geometry;
+mod table;
 pub mod text;
 
 use crate::Options;
@@ -55,6 +56,7 @@ impl Para {
 enum Unit {
     Para(Para),
     Image { asset: usize, page: usize },
+    Table { table: usize, page: usize },
 }
 
 fn mode(values: impl Iterator<Item = (f32, usize)>, fallback: f32) -> f32 {
@@ -296,6 +298,10 @@ fn segment(region: Region, page: usize, ctx: &Ctx, out: &mut Vec<Unit>) {
                 flush(&mut cur, out);
                 out.push(Unit::Image { asset, page });
             }
+            Item::Table(table) => {
+                flush(&mut cur, out);
+                out.push(Unit::Table { table, page });
+            }
             Item::Line(l) => {
                 if !cur.is_empty() && breaks_paragraph(&cur, &l, cur.last().unwrap().right, ctx) {
                     flush(&mut cur, out);
@@ -391,6 +397,7 @@ enum Kind {
     Bullet,
     Number(u32),
     Image(usize),
+    Table(usize),
 }
 
 struct Pre {
@@ -615,10 +622,32 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         .map(|(a, _)| *a)
         .collect();
 
+    // --- tables ------------------------------------------------------------
+    let mut tables: Vec<table::Found> = Vec::new();
+    let mut page_tables: Vec<Vec<usize>> = Vec::new();
+    for (pi, rows) in page_rows.iter_mut().enumerate() {
+        let mut here = Vec::new();
+        for found in table::detect(rows, &raw.pages[pi].rules, body) {
+            here.push(tables.len());
+            tables.push(found);
+        }
+        page_tables.push(here);
+    }
+
     // --- regions -----------------------------------------------------------
     let mut page_regions: Vec<Vec<Region>> = Vec::new();
     for (pi, rows) in page_rows.into_iter().enumerate() {
         let mut atoms: Vec<Atom> = rows.into_iter().flat_map(atoms_of).collect();
+        for &t in &page_tables[pi] {
+            let f = &tables[t];
+            atoms.push(Atom {
+                x0: f.x0,
+                x1: f.x1,
+                top: f.top,
+                bottom: f.bottom,
+                kind: AtomKind::Table(t),
+            });
+        }
         for (idx, x, y, w, h) in &page_images[pi] {
             if repeated.contains(idx) {
                 continue;
@@ -653,7 +682,7 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
                     }
                     prev = Some(l);
                 }
-                Item::Image(_) => prev = None,
+                Item::Image(_) | Item::Table(_) => prev = None,
             }
         }
     }
@@ -703,6 +732,16 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
     let mut pres: Vec<Pre> = Vec::new();
     for u in joined {
         match u {
+            Unit::Table { table, page } => pres.push(Pre {
+                kind: Kind::Table(table),
+                inlines: vec![],
+                code: String::new(),
+                page,
+                centered: false,
+                level: 0,
+                id: None,
+                label_len: 0,
+            }),
             Unit::Image { asset, page } => pres.push(Pre {
                 kind: Kind::Image(asset),
                 inlines: vec![],
@@ -972,6 +1011,10 @@ pub fn analyze(raw: RawDoc, opts: &Options) -> (Document, Vec<String>) {
         let p = &pres[i];
         match &p.kind {
             Kind::Image(a) => blocks.push(Block::Image { asset: *a }),
+            Kind::Table(t) => blocks.push(Block::Table {
+                header: tables[*t].header,
+                rows: tables[*t].cells.clone(),
+            }),
             Kind::Code => blocks.push(Block::Code(p.code.clone())),
             Kind::Heading(_) => blocks.push(Block::Heading {
                 level: p.level.max(1),

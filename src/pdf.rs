@@ -2,6 +2,7 @@
 //! only sees [`RawDoc`].
 
 use crate::error::Error;
+use pdf_oxide::elements::PathOperation;
 use pdf_oxide::extractors::images::{ColorSpace, ImageData};
 use pdf_oxide::layout::TextChar;
 use pdf_oxide::object::Object;
@@ -35,12 +36,22 @@ pub struct RawImage {
     pub px_h: u32,
 }
 
+/// A straight drawn line (or thin bar), axis-aligned, in display coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RawPage {
     pub width: f32,
     pub height: f32,
     pub glyphs: Vec<Glyph>,
     pub images: Vec<RawImage>,
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +322,71 @@ fn load_inner(bytes: Vec<u8>) -> Result<RawDoc, Error> {
         // Browsers and some word processors draw list bullets as small
         // filled shapes instead of text. Give those lines a real bullet.
         if let Ok(paths) = doc.extract_paths(pi) {
+            // Straight lines, for finding tables.
+            for p in paths.iter().take(20000) {
+                let mut add = |ax: f32, ay: f32, bx: f32, by: f32| {
+                    let (x0, y0) = xf.point(ax, ay);
+                    let (x1, y1) = xf.point(bx, by);
+                    let r = Rule {
+                        x0: x0.min(x1),
+                        y0: y0.min(y1),
+                        x1: x0.max(x1),
+                        y1: y0.max(y1),
+                    };
+                    let (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
+                    if page.rules.len() < 4000 && ((w >= 8.0 && h <= 3.0) || (h >= 8.0 && w <= 3.0))
+                    {
+                        page.rules.push(r);
+                    }
+                };
+                let b = &p.bbox;
+                if b.width <= 3.0 || b.height <= 3.0 {
+                    add(b.x, b.y, b.x + b.width, b.y + b.height);
+                } else if p.stroke_color.is_some() && p.fill_color.is_none() {
+                    // An outlined box or a polyline: take its straight edges.
+                    let inside = |x: f32, y: f32| {
+                        x >= b.x - 1.0
+                            && x <= b.x + b.width + 1.0
+                            && y >= b.y - 1.0
+                            && y <= b.y + b.height + 1.0
+                    };
+                    let (mut start, mut cur): (Option<(f32, f32)>, Option<(f32, f32)>) =
+                        (None, None);
+                    for op in &p.operations {
+                        match *op {
+                            PathOperation::MoveTo(x, y) => {
+                                start = Some((x, y));
+                                cur = start;
+                            }
+                            PathOperation::LineTo(x, y) => {
+                                if let Some((cx, cy)) = cur {
+                                    if inside(x, y) && inside(cx, cy) {
+                                        add(cx, cy, x, y);
+                                    }
+                                }
+                                cur = Some((x, y));
+                            }
+                            PathOperation::ClosePath => {
+                                if let (Some((cx, cy)), Some((sx, sy))) = (cur, start) {
+                                    if inside(sx, sy) && inside(cx, cy) {
+                                        add(cx, cy, sx, sy);
+                                    }
+                                }
+                                cur = start;
+                            }
+                            PathOperation::Rectangle(x, y, w, h) => {
+                                if inside(x, y) && inside(x + w, y + h) {
+                                    add(x, y, x + w, y);
+                                    add(x, y + h, x + w, y + h);
+                                    add(x, y, x, y + h);
+                                    add(x + w, y, x + w, y + h);
+                                }
+                            }
+                            PathOperation::CurveTo(.., x, y) => cur = Some((x, y)),
+                        }
+                    }
+                }
+            }
             let mut bullets = Vec::new();
             for p in paths.iter().filter(|p| p.fill_color.is_some()).take(2000) {
                 let (w, h) = (p.bbox.width, p.bbox.height);

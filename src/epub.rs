@@ -46,6 +46,33 @@ pub(crate) fn inlines(list: &[Inline]) -> String {
     o
 }
 
+/// Markup for a table; `attrs` goes into the opening tag.
+pub(crate) fn table_html(header: bool, rows: &[Vec<Vec<Inline>>], attrs: &str) -> String {
+    let header = header && rows.len() > 1;
+    let mut o = format!("<table{attrs}>\n");
+    for (n, row) in rows.iter().enumerate() {
+        let cell = if header && n == 0 { "th" } else { "td" };
+        if header && n == 0 {
+            o.push_str("<thead>\n");
+        } else if n == header as usize {
+            o.push_str("<tbody>\n");
+        }
+        o.push_str("<tr>");
+        for c in row {
+            let _ = write!(o, "<{cell}>{}</{cell}>", inlines(c));
+        }
+        o.push_str("</tr>\n");
+        if header && n == 0 {
+            o.push_str("</thead>\n");
+        }
+    }
+    if !rows.is_empty() {
+        o.push_str("</tbody>\n");
+    }
+    o.push_str("</table>\n");
+    o
+}
+
 const CSS: &str = "\
 body { margin: 0 5%; line-height: 1.45; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.2; margin: 1.6em 0 0.6em; text-align: left; page-break-after: avoid; break-after: avoid; -webkit-hyphens: none; hyphens: none; }
@@ -62,6 +89,8 @@ code { font-family: monospace; }
 sup, sub { font-size: 0.7em; line-height: 0; }
 div.figure { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 img { max-width: 100%; height: auto; }
+table { border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
+th, td { border: 1px solid #888; padding: 0.25em 0.45em; text-align: left; vertical-align: top; }
 ";
 
 fn contents_word(lang: &str) -> &'static str {
@@ -275,6 +304,9 @@ pub fn write(doc: &Document, modified: &str) -> Vec<u8> {
             }
             Block::Code(c) => {
                 let _ = writeln!(body, "<pre><code>{}</code></pre>", esc(c));
+            }
+            Block::Table { header, rows } => {
+                body.push_str(&table_html(*header, rows, ""));
             }
             Block::Image { asset } => {
                 if let Some(f) = asset_file.get(asset) {

@@ -249,6 +249,10 @@ pub fn preview_html(doc: &Document, image_budget: usize) -> String {
             Block::Code(c) => {
                 let _ = writeln!(out, "<pre data-b=\"{n}\"><code>{}</code></pre>", esc(c));
             }
+            Block::Table { header, rows } => {
+                let attrs = format!(" data-b=\"{n}\"");
+                out.push_str(&crate::epub::table_html(*header, rows, &attrs));
+            }
             Block::Image { asset } => {
                 let Some(a) = doc.assets.get(*asset) else {
                     continue;

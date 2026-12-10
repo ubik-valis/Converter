@@ -83,6 +83,18 @@ fn html(blocks: &[Block], css: &str) -> String {
             Block::Code(lines) => {
                 body.push_str(&format!("<pre>{}</pre>\n", esc(&lines.join("\n"))))
             }
+            Block::Table(rows, _, _, bold_header) => {
+                body.push_str("<table>\n");
+                for (n, r) in rows.iter().enumerate() {
+                    let tag = if *bold_header && n == 0 { "th" } else { "td" };
+                    let cells: String = r
+                        .iter()
+                        .map(|c| format!("<{tag}>{}</{tag}>", esc(c)))
+                        .collect();
+                    body.push_str(&format!("<tr>{cells}</tr>\n"));
+                }
+                body.push_str("</table>\n");
+            }
             _ => {}
         }
         i += 1;
@@ -255,5 +267,97 @@ fn chrome_sans_serif_ragged_small_page() {
         "chrome paperback",
         print(&chrome, "paperback", &html(&blocks, css), false),
         &blocks,
+    );
+}
+
+fn table_document() -> (Vec<Block>, Vec<Vec<String>>) {
+    let mut rng = Rng(5);
+    let rows: &[&[&str]] = &[
+        &["Station", "High water", "Low water", "Remarks"],
+        &[
+            "Harbour",
+            "4.2 m",
+            "0.8 m",
+            "Gauge by the lighthouse steps, read every morning before the ferry leaves",
+        ],
+        &["River mouth", "3.9 m", "1.1 m", "Sand bar"],
+        &["Old pier", "4.0 m", "", "Low water not recorded"],
+    ];
+    let blocks = vec![
+        Block::Heading(1, "Tide Tables".into()),
+        para(&prose(&mut rng, 5)),
+        table(rows, &[], TableLines::Grid, true),
+        para(&prose(&mut rng, 5)),
+    ];
+    let cells = rows
+        .iter()
+        .map(|r| r.iter().map(|c| c.to_string()).collect())
+        .collect();
+    (blocks, cells)
+}
+
+fn check_table(name: &str, pdf: Vec<u8>, blocks: &[Block], cells: &[Vec<String>]) {
+    let c = convert_pdf(pdf, &options()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    epubcheck::validate(&c.epub);
+    assert_matches(&c, blocks, name);
+    let found = c.document.blocks.iter().find_map(|b| match b {
+        B::Table { header, rows } => Some((*header, rows)),
+        _ => None,
+    });
+    let (header, rows) = found.unwrap_or_else(|| panic!("{name}: no table"));
+    let got: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|c| c.iter().map(|i| i.text.as_str()).collect())
+                .collect()
+        })
+        .collect();
+    assert_eq!(got, cells, "{name}");
+    assert!(header, "{name}: heading row");
+}
+
+#[test]
+fn chrome_table_with_borders() {
+    let Some(chrome) = chrome() else {
+        return eprintln!("skipped: no Chromium-based browser found");
+    };
+    let (blocks, cells) = table_document();
+    let css = "table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #444; padding: 4px 8px; text-align: left; vertical-align: top; }";
+    check_table(
+        "bordered",
+        print(&chrome, "table-bordered", &html(&blocks, css), false),
+        &blocks,
+        &cells,
+    );
+}
+
+#[test]
+fn chrome_table_with_row_lines_only() {
+    let Some(chrome) = chrome() else {
+        return eprintln!("skipped: no Chromium-based browser found");
+    };
+    let (blocks, cells) = table_document();
+    let css = "table { border-collapse: collapse; width: 100%; border-top: 2px solid #000; border-bottom: 2px solid #000; } th { border-bottom: 1px solid #000; } th, td { padding: 4px 8px; text-align: left; vertical-align: top; }";
+    check_table(
+        "row lines",
+        print(&chrome, "table-lines", &html(&blocks, css), false),
+        &blocks,
+        &cells,
+    );
+}
+
+#[test]
+fn chrome_table_without_any_lines() {
+    let Some(chrome) = chrome() else {
+        return eprintln!("skipped: no Chromium-based browser found");
+    };
+    let (blocks, cells) = table_document();
+    let css = "table { width: 100%; } th, td { padding: 4px 8px; text-align: left; vertical-align: top; }";
+    check_table(
+        "no lines",
+        print(&chrome, "table-plain", &html(&blocks, css), false),
+        &blocks,
+        &cells,
     );
 }

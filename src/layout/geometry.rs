@@ -191,6 +191,7 @@ pub fn rows(page: &RawPage) -> Vec<Line> {
 pub enum AtomKind {
     Text(Vec<G>),
     Image(usize),
+    Table(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -240,7 +241,7 @@ enum Node {
 fn weight(a: &Atom) -> usize {
     match a.kind {
         AtomKind::Text(_) => 1,
-        AtomKind::Image(_) => 3,
+        AtomKind::Image(_) | AtomKind::Table(_) => 3,
     }
 }
 
@@ -321,7 +322,7 @@ fn spanning_heading(atoms: &[Atom], em: f32, gutter: (f32, f32)) -> Option<(f32,
         let a = &atoms[i];
         let large = match &a.kind {
             AtomKind::Text(gs) => gs.iter().all(|g| g.size >= 1.15 * em),
-            AtomKind::Image(_) => false,
+            AtomKind::Image(_) | AtomKind::Table(_) => false,
         };
         match bands.last_mut() {
             Some(b) if a.top <= b.1 => {
@@ -513,6 +514,7 @@ fn leaves(node: Node, out: &mut Vec<Vec<Atom>>) {
 pub enum Item {
     Line(Line),
     Image(usize),
+    Table(usize),
 }
 
 /// One column chunk; items are in reading order.
@@ -533,11 +535,12 @@ pub fn regions(atoms: Vec<Atom>, em: f32) -> Vec<Region> {
 fn region_of(atoms: Vec<Atom>) -> Region {
     // Re-join atoms that share a baseline into lines.
     let mut text: Vec<G> = Vec::new();
-    let mut images: Vec<(f32, usize)> = Vec::new();
+    let mut images: Vec<(f32, Item)> = Vec::new();
     for a in atoms {
         match a.kind {
             AtomKind::Text(gs) => text.extend(gs),
-            AtomKind::Image(i) => images.push((a.top, i)),
+            AtomKind::Image(i) => images.push((a.top, Item::Image(i))),
+            AtomKind::Table(i) => images.push((a.top, Item::Table(i))),
         }
     }
     text.sort_by(|a, b| a.base.total_cmp(&b.base));
@@ -562,7 +565,7 @@ fn region_of(atoms: Vec<Atom>) -> Region {
         .into_iter()
         .map(|l| (l.top(), Item::Line(l)))
         .collect();
-    items.extend(images.into_iter().map(|(t, i)| (t, Item::Image(i))));
+    items.extend(images);
     items.sort_by(|a, b| a.0.total_cmp(&b.0));
     Region {
         items: items.into_iter().map(|i| i.1).collect(),

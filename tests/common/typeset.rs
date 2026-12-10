@@ -63,7 +63,29 @@ pub enum Block {
         h: f32,
     },
     Centered(String, f32, Style),
+    /// Rows of cells (a line break inside a cell starts a new line in it),
+    /// column widths in points, drawn lines, bold first row.
+    Table(Vec<Vec<String>>, Vec<f32>, TableLines, bool),
     PageBreak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TableLines {
+    None,
+    /// Above, under the first row, and below.
+    Horizontal,
+    Grid,
+}
+
+pub fn table(rows: &[&[&str]], widths: &[f32], lines: TableLines, bold_header: bool) -> Block {
+    Block::Table(
+        rows.iter()
+            .map(|r| r.iter().map(|c| c.to_string()).collect())
+            .collect(),
+        widths.to_vec(),
+        lines,
+        bold_header,
+    )
 }
 
 pub fn para(t: &str) -> Block {
@@ -483,6 +505,68 @@ pub fn typeset(blocks: &[Block], st: &PageStyle) -> (Vec<Page>, Vec<HeadingPos>)
                 f.gap(8.0);
                 f.after_heading = false;
             }
+            Block::Table(rows, widths, lines, bold_header) => {
+                f.gap(10.0);
+                let (size, leading, pad) = (st.body_size, st.leading, 4.0);
+                let width: f32 = widths.iter().sum();
+                let rule = |x0: f32, y0: f32, x1: f32, y1: f32| Item::Rule {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    width: 0.5,
+                };
+                let mut bottom = 0.0;
+                for (rn, row) in rows.iter().enumerate() {
+                    let n_lines = row
+                        .iter()
+                        .map(|c| c.lines().count())
+                        .max()
+                        .unwrap_or(1)
+                        .max(1);
+                    let h = n_lines as f32 * leading + 2.0 * pad;
+                    let top = f.take(h);
+                    let left = f.left();
+                    bottom = top - h;
+                    let mut x = left;
+                    for (cell, w) in row.iter().zip(widths) {
+                        for (ln, text) in cell.lines().enumerate() {
+                            let style = if *bold_header && rn == 0 {
+                                Style::Bold
+                            } else {
+                                Style::Regular
+                            };
+                            f.push(Item::Line(LineItem {
+                                x: x + pad,
+                                y: top - pad - size * 0.8 - ln as f32 * leading,
+                                size,
+                                word_space: 0.0,
+                                segs: vec![Seg::new(style, text)],
+                            }));
+                        }
+                        if *lines == TableLines::Grid {
+                            f.push(rule(x, top, x, bottom));
+                        }
+                        x += w;
+                    }
+                    match lines {
+                        TableLines::Grid => {
+                            f.push(rule(x, top, x, bottom));
+                            f.push(rule(left, top, left + width, top));
+                        }
+                        TableLines::Horizontal if rn <= 1 => {
+                            f.push(rule(left, top, left + width, top))
+                        }
+                        _ => {}
+                    }
+                }
+                if *lines != TableLines::None {
+                    let left = f.left();
+                    f.push(rule(left, bottom, left + width, bottom));
+                }
+                f.gap(10.0);
+                f.after_heading = false;
+            }
             Block::Centered(t, size, style) => {
                 f.gap(size * 0.6);
                 let s = Span {
@@ -517,6 +601,17 @@ pub fn expected(blocks: &[Block]) -> Vec<String> {
             }
             Block::Para(s) | Block::Bullet(s) | Block::Numbered(_, s) => out.push(plain(s)),
             Block::Code(lines) => out.push(lines.join("\n")),
+            Block::Table(rows, ..) => out.push(
+                rows.iter()
+                    .map(|r| {
+                        r.iter()
+                            .map(|c| c.replace('\n', " "))
+                            .collect::<Vec<_>>()
+                            .join("\t")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
             Block::Image { .. } | Block::PageBreak => {}
         }
     }
