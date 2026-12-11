@@ -384,6 +384,106 @@ fn draw_page(doc: &PdfDocument, pi: usize, width: f32, height: f32) -> Option<Ra
     })
 }
 
+/// Where the drawings of a page are, and of how many parts each is made:
+/// groups of drawn shapes that touch or nearly touch, with at least one
+/// curve or slanted line among them (a grid of straight lines is a table),
+/// together with the few words that label them.
+fn drawings(
+    drawn: &[([f32; 4], bool)],
+    page: &RawPage,
+    turned: &[(f32, f32)],
+) -> Vec<([f32; 4], usize)> {
+    let n = drawn.len();
+    if n < 5 {
+        return Vec::new();
+    }
+    const NEAR: f32 = 6.0;
+    let mut group: Vec<usize> = (0..n).collect();
+    fn top(g: &mut [usize], mut i: usize) -> usize {
+        while g[i] != i {
+            g[i] = g[g[i]];
+            i = g[i];
+        }
+        i
+    }
+    for a in 0..n {
+        for b in a + 1..n {
+            let (p, q) = (&drawn[a].0, &drawn[b].0);
+            if p[0] <= q[2] + NEAR
+                && q[0] <= p[2] + NEAR
+                && p[1] <= q[3] + NEAR
+                && q[1] <= p[3] + NEAR
+            {
+                let (ra, rb) = (top(&mut group, a), top(&mut group, b));
+                group[ra] = rb;
+            }
+        }
+    }
+    let mut found: std::collections::BTreeMap<usize, ([f32; 4], usize, bool)> = Default::default();
+    for i in 0..n {
+        let g = top(&mut group, i);
+        let (b, bent) = &drawn[i];
+        let e = found.entry(g).or_insert((*b, 0, false));
+        e.0 = [
+            e.0[0].min(b[0]),
+            e.0[1].min(b[1]),
+            e.0[2].max(b[2]),
+            e.0[3].max(b[3]),
+        ];
+        e.1 += 1;
+        e.2 |= *bent;
+    }
+    let mut sizes: Vec<f32> = page.glyphs.iter().map(|g| g.size).collect();
+    sizes.sort_by(f32::total_cmp);
+    let body = sizes.get(sizes.len() / 2).copied().unwrap_or(10.0);
+    let mut out: Vec<([f32; 4], usize)> = Vec::new();
+    for (mut b, parts, bent) in found.into_values() {
+        let (w, h) = (b[2] - b[0], b[3] - b[1]);
+        if !bent || parts < 5 || w < 40.0 || h < 40.0 || w * h > 0.7 * page.width * page.height {
+            continue;
+        }
+        let within = |b: &[f32; 4], m: f32, x: f32, y: f32| {
+            x >= b[0] - m && x <= b[2] + m && y >= b[1] - m && y <= b[3] + m
+        };
+        // A box drawn round running text is not a drawing.
+        let words = page
+            .glyphs
+            .iter()
+            .filter(|g| within(&b, 0.0, g.x, g.base))
+            .count();
+        if words > 400 {
+            continue;
+        }
+        // Labels just outside: the names of the axes, a legend.
+        let m = 1.5 * body;
+        let shape = b;
+        for g in &page.glyphs {
+            if within(&shape, m, g.x + g.w / 2.0, g.base - 0.3 * g.size) {
+                b[0] = b[0].min(g.x);
+                b[2] = b[2].max(g.x + g.w);
+                b[1] = b[1].min(g.base - g.size);
+                b[3] = b[3].max(g.base + 0.3 * g.size);
+            }
+        }
+        for &(x, y) in turned {
+            if within(&shape, 2.0 * m, x, y) {
+                b[0] = b[0].min(x - body);
+                b[2] = b[2].max(x + body);
+                b[1] = b[1].min(y - body);
+                b[3] = b[3].max(y + body);
+            }
+        }
+        b = [
+            (b[0] - 2.0).max(0.0),
+            (b[1] - 2.0).max(0.0),
+            (b[2] + 2.0).min(page.width),
+            (b[3] + 2.0).min(page.height),
+        ];
+        out.push((b, parts));
+    }
+    out
+}
+
 fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
     if !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         return Err(Error::InvalidPdf("missing PDF header".into()));
@@ -471,6 +571,10 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
             ..Default::default()
         };
 
+        // Sideways letters, and everything drawn: (box, whether it has a
+        // curve or a slanted line).
+        let mut turned: Vec<(f32, f32)> = Vec::new();
+        let mut drawn: Vec<([f32; 4], bool)> = Vec::new();
         match doc.extract_chars(pi) {
             Ok(chars) => {
                 let chars = repair_unknown(&doc, pi, chars);
@@ -478,6 +582,11 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
                     let rel = (c.rotation_degrees - rot as f32).rem_euclid(360.0);
                     if rel > 5.0 && rel < 355.0 {
                         rotated_dropped += 1;
+                        // It may be the label of a drawing.
+                        let at = xf.point(c.origin_x, c.origin_y);
+                        if at.0.is_finite() && at.1.is_finite() {
+                            turned.push(at);
+                        }
                         continue;
                     }
                     if c.char.is_control() || c.font_size <= 0.0 || !c.font_size.is_finite() {
@@ -543,6 +652,28 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
                 let b = &p.bbox;
                 if b.width > 3.0 && b.height > 3.0 {
                     page.shapes += 1;
+                }
+                if drawn.len() < 3000 && b.width * b.height < 0.5 * width * height {
+                    let (ax, ay) = xf.point(b.x, b.y);
+                    let (bx, by) = xf.point(b.x + b.width, b.y + b.height);
+                    let mut at: Option<(f32, f32)> = None;
+                    let mut bent = false;
+                    for op in &p.operations {
+                        match *op {
+                            PathOperation::MoveTo(x, y) => at = Some((x, y)),
+                            PathOperation::LineTo(x, y) => {
+                                if let Some((cx, cy)) = at {
+                                    bent |= (x - cx).abs() > 1.5 && (y - cy).abs() > 1.5;
+                                }
+                                at = Some((x, y));
+                            }
+                            PathOperation::CurveTo(..) => bent = true,
+                            _ => {}
+                        }
+                    }
+                    if [ax, ay, bx, by].iter().all(|v| v.is_finite()) {
+                        drawn.push(([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)], bent));
+                    }
                 }
                 if b.width <= 3.0 || b.height <= 3.0 {
                     add(b.x, b.y, b.x + b.width, b.y + b.height);
@@ -641,6 +772,52 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
                 }
             }
             page.glyphs.extend(bullets);
+        }
+
+        // Charts and diagrams drawn with lines and curves have no picture
+        // in the PDF. The page is drawn once and they are cut out of it.
+        let boxes = drawings(&drawn, &page, &turned);
+        if !boxes.is_empty()
+            && let Some(whole) = draw_page(&doc, pi, width, height)
+            && let Ok(img) = image::load_from_memory(&whole.data)
+        {
+            let (sx, sy) = (img.width() as f32 / width, img.height() as f32 / height);
+            for (b, parts) in boxes {
+                let (x0, y0) = ((b[0] * sx).floor() as u32, (b[1] * sy).floor() as u32);
+                let x1 = ((b[2] * sx).ceil() as u32).min(img.width());
+                let y1 = ((b[3] * sy).ceil() as u32).min(img.height());
+                if x1 <= x0 + 8 || y1 <= y0 + 8 {
+                    continue;
+                }
+                let mut data = Vec::new();
+                if img
+                    .crop_imm(x0, y0, x1 - x0, y1 - y0)
+                    .write_to(
+                        &mut std::io::Cursor::new(&mut data),
+                        image::ImageFormat::Png,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                let inside = |x: f32, y: f32| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+                page.glyphs
+                    .retain(|g| !inside(g.x + g.w / 2.0, g.base - 0.3 * g.size));
+                page.rules
+                    .retain(|r| !inside((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0));
+                page.shapes = page.shapes.saturating_sub(parts);
+                page.images.push(RawImage {
+                    alt: None,
+                    x: b[0],
+                    y: b[1],
+                    w: b[2] - b[0],
+                    h: b[3] - b[1],
+                    data,
+                    mime: "image/png",
+                    px_w: x1 - x0,
+                    px_h: y1 - y0,
+                });
+            }
         }
 
         if let Ok(images) = doc.extract_images(pi) {

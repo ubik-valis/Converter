@@ -669,3 +669,40 @@ fn chrome_page_whose_text_cannot_be_decoded_is_read_from_its_picture() {
     assert_eq!(count(|b| matches!(b, B::Table { .. })), 1);
     assert!(got.contains("11.04"), "{got}");
 }
+
+/// A chart drawn with lines and curves has no picture in the PDF. It is
+/// cut out of the drawn page, with the names of its axes; its caption and
+/// the table below it stay text.
+#[test]
+fn chrome_drawn_chart_becomes_a_picture() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome or Chromium found");
+        return;
+    };
+    let page = include_str!("fixtures/textbook-page.html");
+    let c = convert_pdf(print(&chrome, "figure", page, false), &options()).unwrap();
+    let shape: Vec<String> = c
+        .document
+        .blocks
+        .iter()
+        .map(|b| match b {
+            B::Image { .. } => "picture".to_string(),
+            B::Table { .. } => "table".to_string(),
+            _ => b.text(),
+        })
+        .collect();
+    let at = shape
+        .iter()
+        .position(|s| s == "picture")
+        .expect("a picture");
+    assert_eq!(shape.iter().filter(|s| *s == "picture").count(), 1);
+    assert!(shape[at - 1].ends_with("as the curve in Figure 3.1 shows."));
+    assert_eq!(shape[at + 1], "Figure 3.1 Distance fallen against time.");
+    assert!(shape.contains(&"table".to_string()));
+    // The names of the axes are in the picture, not in the text.
+    assert!(!shape.iter().any(|s| s.contains("time in seconds")));
+    let picture = &c.document.assets[0];
+    assert!(picture.width > 600 && picture.height > 300);
+    assert!(!c.issues.iter().any(|i| i.code == "drawings"));
+    epubcheck::validate(&c.epub);
+}
