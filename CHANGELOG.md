@@ -34,6 +34,11 @@ First public version.
   dropped and their labels ended up in the text. Drawings made only of
   straight horizontal and vertical lines (plain bar charts, block diagrams
   without arrows) are still not recognised as drawings.
+- Formulas set on a line of their own in ordinary PDFs are kept as
+  pictures, together with their number, where the bundled layout model is
+  present (pages with signs of mathematics are drawn and looked at; this
+  takes about a second per such page). Formulas inside a sentence stay
+  text.
 - While a scan is read, the app says which page it is at, and removing the
   book from the list stops it. For other programs: `convert_pdf_watched`
   and `Error::Cancelled`.
@@ -66,7 +71,8 @@ First public version.
 - Scans in scripts without a reader (Hebrew, Armenian, Georgian, Tamil and
   others) stay pictures on Windows and Linux.
   Formulas, and tables with merged or multi-line cells, on scanned pages
-  are kept as pictures. Formulas in ordinary PDFs are not reconstructed.
+  are kept as pictures. Formulas are pictures, not real maths markup, and
+  formulas inside a sentence may still read out of order.
   yet".
 - The installers are not code-signed yet: macOS and Windows warn on first
   start.

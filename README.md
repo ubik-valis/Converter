@@ -253,7 +253,8 @@ What would make the biggest difference, roughly in order:
 - [x] **Progress and stop** for long scans
 - [ ] **Scanned tables with merged or multi-line cells, scanned formulas**
       — rebuilt instead of kept as pictures
-- [ ] **Formulas** — keep them crisp as images first, real maths markup later
+- [x] **Formulas on their own line** kept as crisp pictures
+- [ ] **Formulas** — real maths markup; formulas inside sentences
 - [ ] **More inputs** — DOCX, HTML, Markdown and plain text into the same
       pipeline
 - [ ] **Kobo-flavoured EPUB** for better page turns and statistics on Kobo

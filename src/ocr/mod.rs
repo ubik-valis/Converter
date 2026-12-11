@@ -117,6 +117,12 @@ impl Page {
 pub trait Recognizer: Send + Sync {
     /// `image` is an encoded JPEG or PNG.
     fn recognize(&self, image: &[u8]) -> Result<Page, String>;
+
+    /// The parts of a page that are not running text, without reading
+    /// the page. A recogniser that cannot tell says there are none.
+    fn layout(&self, _image: &[u8]) -> Result<Vec<Region>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// A reading this sure is taken without asking anyone else.
@@ -157,6 +163,13 @@ impl Recognizer for Either {
             }),
             (Ok(p), Err(_)) | (Err(_), Ok(p)) => Ok(p),
             (Err(e), Err(_)) => Err(e),
+        }
+    }
+
+    fn layout(&self, image: &[u8]) -> Result<Vec<Region>, String> {
+        match self.first.layout(image) {
+            Ok(r) if !r.is_empty() => Ok(r),
+            _ => self.second.layout(image),
         }
     }
 }
@@ -463,6 +476,33 @@ pub fn apply_watched(
     go_on: &mut dyn FnMut(usize, usize) -> bool,
 ) -> Option<usize> {
     let pages = raw.pages.len();
+    // Formulas set on a line of their own cannot be rebuilt from the
+    // letters of the PDF: fractions, roots and indices come out of order.
+    // Where the layout can be told, they are cut out of the drawn page.
+    for pi in 0..pages {
+        let Some(view) = raw.pages[pi].view.take() else {
+            continue;
+        };
+        if !go_on(pi + 1, pages) {
+            return None;
+        }
+        let formulas: Vec<Region> = rec
+            .layout(&view.data)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.kind == Kind::Formula)
+            .collect();
+        let page = &mut raw.pages[pi];
+        for picture in cut_out(&view, &formulas) {
+            let (x0, y0) = (picture.x, picture.y);
+            let (x1, y1) = (x0 + picture.w, y0 + picture.h);
+            page.glyphs.retain(|g| {
+                let (x, y) = (g.x + g.w / 2.0, g.base - 0.3 * g.size);
+                !(x >= x0 && x <= x1 && y >= y0 && y <= y1)
+            });
+            page.images.push(picture);
+        }
+    }
     // (page, picture, lines, regions)
     // (page, picture, lines, regions, drawn lines of rebuilt tables)
     type Seen = (usize, usize, Vec<Line>, Vec<Region>, Vec<[f32; 4]>);

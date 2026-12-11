@@ -805,6 +805,16 @@ fn ink(gray: &GrayImage) -> (f32, f32, f32) {
 }
 
 impl Recognizer for Models {
+    fn layout(&self, image: &[u8]) -> Result<Vec<Region>, String> {
+        let img = image::load_from_memory(image)
+            .map_err(|e| e.to_string())?
+            .to_rgb8();
+        if img.width() < 32 || img.height() < 32 {
+            return Ok(Vec::new());
+        }
+        Ok(self.regions(&img)?.0)
+    }
+
     fn recognize(&self, image: &[u8]) -> Result<Page, String> {
         let img = image::load_from_memory(image)
             .map_err(|e| e.to_string())?

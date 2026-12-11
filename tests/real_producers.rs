@@ -680,7 +680,9 @@ fn chrome_drawn_chart_becomes_a_picture() {
         return;
     };
     let page = include_str!("fixtures/textbook-page.html");
-    let c = convert_pdf(print(&chrome, "figure", page, false), &options()).unwrap();
+    // Without any text recognition: drawings need none.
+    let pdf = print(&chrome, "figure", page, false);
+    let c = converter::convert_pdf_with(pdf, &options(), None).unwrap();
     let shape: Vec<String> = c
         .document
         .blocks
@@ -704,5 +706,62 @@ fn chrome_drawn_chart_becomes_a_picture() {
     let picture = &c.document.assets[0];
     assert!(picture.width > 600 && picture.height > 300);
     assert!(!c.issues.iter().any(|i| i.code == "drawings"));
+    epubcheck::validate(&c.epub);
+}
+
+/// A formula on a line of its own cannot be rebuilt from the letters of
+/// the PDF. Where the layout model is at hand, it is cut out of the drawn
+/// page, together with its number; without the model it stays text.
+#[test]
+fn chrome_displayed_formula_becomes_a_picture() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome or Chromium found");
+        return;
+    };
+    converter::ocr::models::set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/app/models"));
+    let Some(dir) = converter::ocr::models::folder().filter(|d| d.join("layout").is_dir()) else {
+        eprintln!("skipped: the models are not here (scripts/fetch_models.py)");
+        return;
+    };
+    let models = converter::ocr::models::load(&dir).expect("the models load");
+    let page = include_str!("fixtures/textbook-page.html");
+    let pdf = print(&chrome, "formula", page, false);
+    let c = converter::convert_pdf_with(pdf, &options(), Some(&models)).unwrap();
+    let shape: Vec<String> = c
+        .document
+        .blocks
+        .iter()
+        .map(|b| match b {
+            B::Image { asset } => format!("picture {:?}", c.document.assets[*asset].alt),
+            _ => b.text(),
+        })
+        .collect();
+    let at = shape
+        .iter()
+        .position(|s| s == "picture Some(\"Formula\")")
+        .expect("the formula as a picture");
+    assert!(shape[at - 1].ends_with("follows from the constant acceleration g:"));
+    assert!(shape[at + 1].starts_with("The speed grows in proportion to the time"));
+    // Neither the formula nor its number is left in the text.
+    assert!(
+        !shape
+            .iter()
+            .any(|s| s.contains("(3.4)") || s.contains('\u{bd}'))
+    );
+    // A wide strip, black on white.
+    let formula = c
+        .document
+        .assets
+        .iter()
+        .find(|a| a.alt.as_deref() == Some("Formula"))
+        .unwrap();
+    assert!(formula.width > 6 * formula.height);
+    assert_eq!(formula.mime, "image/png");
+    // The page was only looked at, not read: its text is the PDF's own.
+    assert!(
+        !c.issues
+            .iter()
+            .any(|i| i.code == "recognized" || i.code == "redrawn")
+    );
     epubcheck::validate(&c.epub);
 }

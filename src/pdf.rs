@@ -78,6 +78,9 @@ pub struct RawPage {
     /// The page drawn as a picture, when its text cannot be decoded and
     /// text recognition may read it instead.
     pub drawn: Option<RawImage>,
+    /// The page drawn as a picture, when it has signs of mathematics:
+    /// formulas set on their own lines may be cut out of it.
+    pub view: Option<RawImage>,
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +356,12 @@ pub fn load(bytes: Vec<u8>) -> Result<RawDoc, Error> {
 pub(crate) fn undecodable(ch: char) -> bool {
     let c = ch as u32;
     ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000
+}
+
+/// A sign that hardly occurs outside formulas.
+fn mathematical(ch: char) -> bool {
+    matches!(ch, '=' | '\u{b1}' | '\u{d7}' | '\u{f7}')
+        || matches!(ch as u32, 0x2200..=0x22ff | 0x27c0..=0x27ef | 0x2980..=0x2aff | 0x1d400..=0x1d7ff)
 }
 
 /// Like [`load`]; with `draw`, pages whose text cannot be decoded are also
@@ -777,8 +786,11 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
         // Charts and diagrams drawn with lines and curves have no picture
         // in the PDF. The page is drawn once and they are cut out of it.
         let boxes = drawings(&drawn, &page, &turned);
-        if !boxes.is_empty()
-            && let Some(whole) = draw_page(&doc, pi, width, height)
+        let mut whole: Option<RawImage> = None;
+        if !boxes.is_empty() {
+            whole = draw_page(&doc, pi, width, height);
+        }
+        if let Some(whole) = &whole
             && let Ok(img) = image::load_from_memory(&whole.data)
         {
             let (sx, sy) = (img.width() as f32 / width, img.height() as f32 / height);
@@ -861,6 +873,9 @@ fn load_inner(bytes: Vec<u8>, draw: bool) -> Result<RawDoc, Error> {
                     px_h,
                 });
             }
+        }
+        if draw && page.glyphs.iter().any(|g| mathematical(g.ch)) {
+            page.view = whole.or_else(|| draw_page(&doc, pi, width, height));
         }
         if draw {
             let spaces = page.glyphs.iter().filter(|g| g.ch.is_whitespace()).count();
