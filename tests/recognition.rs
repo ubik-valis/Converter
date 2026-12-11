@@ -268,6 +268,7 @@ fn a_scanned_textbook_page_keeps_its_formula_chart_and_table() {
         .map(|b| match b {
             B::Heading { level, .. } => format!("h{level} {}", b.text()),
             B::Image { .. } => "picture".to_string(),
+            B::Table { .. } => format!("table {}", b.text().replace(['\t', '\n'], "|")),
             _ => b.text(),
         })
         .collect();
@@ -285,14 +286,14 @@ fn a_scanned_textbook_page_keeps_its_formula_chart_and_table() {
             "Figure 3.1 Distance fallen against time.",
             "h2 Measured values",
             "Table 3.2 lists the distances measured with a steel ball in the school laboratory.",
-            // the table
-            "picture",
+            // the table, rebuilt: its cells form an even grid
+            "table Time (s)|Distance (m)|Speed (m/s)|0.5|1.23|4.9|1.0|4.91|9.8|1.5|11.04|14.7|2.0|19.62|19.6",
         ]
     );
     // Neither the running head nor the page number made it into the book.
     let all = shape.join(" ");
     assert!(!all.contains("Chapter 3") && !all.contains("47"));
-    // The formula is a wide strip, the chart and the table are not.
+    // The formula is a wide strip, the chart is not.
     let mut sizes: Vec<(u32, u32)> = c
         .document
         .assets
@@ -301,7 +302,8 @@ fn a_scanned_textbook_page_keeps_its_formula_chart_and_table() {
         .collect();
     sizes.sort_by_key(|s| s.1);
     assert!(sizes[0].0 > 6 * sizes[0].1, "{sizes:?}");
-    assert!(sizes[1].1 > 200 && sizes[2].1 > 200, "{sizes:?}");
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes[1].1 > 200, "{sizes:?}");
     assert_eq!(
         c.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
         vec!["recognized"]
@@ -452,7 +454,7 @@ fn convert_with_models(picture: &[u8]) -> Option<converter::Conversion> {
 #[test]
 fn every_script_reader_reads_its_script() {
     // (picture, language, title, paragraph, share of letters that may be wrong)
-    let pages: [(&[u8], &str, &str, &str, f32); 5] = [
+    let pages: [(&[u8], &str, &str, &str, f32); 6] = [
         (
             include_bytes!("fixtures/worn-russian.jpg"),
             "ru",
@@ -472,22 +474,30 @@ fn every_script_reader_reads_its_script() {
             "ko",
             "밀물과 썰물 그리고 달",
             "바다는 하루에 두 번 높아졌다가 낮아집니다. 달이 자기 쪽을 향한 바닷물을 끌어당기기 때문입니다. 지구의 반대쪽은 덜 끌리기 때문에 그곳에도 두 번째 물마루가 생깁니다. 해와 달이 한 줄로 서면 두 힘이 더해져 밀물이 가장 높아집니다. 뱃사람들은 이것을 사리라고 부릅니다. 일주일 뒤에는 밀물과 썰물의 차이가 작아집니다. 항구의 도선사들은 삼백 년이 넘도록 이 변화를 표로 적어 왔습니다.",
-            0.08,
+            0.04,
         ),
         (
             include_bytes!("fixtures/worn-hindi.jpg"),
             "hi",
             "ज्वार-भाटा और चंद्रमा",
             "समुद्र दिन में दो बार चढ़ता और उतरता है, क्योंकि चंद्रमा अपने सामने वाले पानी को खींचता है। पृथ्वी का दूसरा भाग कम खिंचता है, इसलिए वहाँ भी एक दूसरा उभार बनता है। जब सूर्य और चंद्रमा एक सीध में होते हैं, तो दोनों का बल जुड़ जाता है और ज्वार सबसे ऊँचा होता है। एक सप्ताह बाद ज्वार और भाटे का अंतर कम रह जाता है।",
-            0.15,
+            0.05,
         ),
         // Right to left: the readers report letters as they stand on the
         // page, and the book must have them in reading order.
         (
-            include_bytes!("fixtures/scanned-arabic.png"),
+            include_bytes!("fixtures/worn-arabic.jpg"),
             "ar",
             "المد والجزر والقمر",
             "يرتفع البحر وينخفض مرتين في اليوم لأن القمر يجذب الماء المقابل له. أما الجانب البعيد من الأرض فيجذبه القمر بقوة أقل، فيتكون هناك انتفاخ ثان. وعندما تقع الشمس والقمر على خط واحد تجتمع قوتاهما ويبلغ المد أعلى مستوياته. وبعد أسبوع يصبح الفرق بين المد والجزر صغيرا. وقد دون مرشدو الموانئ جداول لهذه التغيرات منذ أكثر من ثلاثمائة عام.",
+            0.06,
+        ),
+        // Marks stacked above and below the letters.
+        (
+            include_bytes!("fixtures/worn-thai.jpg"),
+            "th",
+            "น้ำขึ้นน้ำลงกับดวงจันทร์",
+            "ทะเลขึ้นและลงวันละสองครั้ง เพราะดวงจันทร์ดึงน้ำด้านที่หันเข้าหา ส่วนอีกด้านหนึ่งของโลกถูกดึงน้อยกว่า จึงเกิดส่วนนูนที่สองขึ้นที่นั่น เมื่อดวงอาทิตย์และดวงจันทร์อยู่ในแนวเดียวกัน แรงทั้งสองจะรวมกันและน้ำจะขึ้นสูงที่สุด หนึ่งสัปดาห์ต่อมาความต่างระหว่างน้ำขึ้นกับน้ำลงจะน้อยลง",
             0.04,
         ),
     ];

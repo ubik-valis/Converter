@@ -154,7 +154,7 @@ text in many physical forms, so the expected result is always known exactly.
 | **Demanding books** | A picture book of 120 plates with captions, pictures in two columns, a report of 24 tables in three line styles, a table broken by the page at every possible row, and a science textbook with numbered sections, formulas, figures, tables, lists, running heads and references. |
 | **Problem detection** | Each kind of trouble is produced on purpose and must be reported, and clean books must come out without a single remark. |
 | **Folders** | Nested folders, hidden files, links, name clashes; the originals must be byte-for-byte untouched afterwards. |
-| **Scanned pages** | Real recognition on real pictures: a clean page, a scanned textbook page (formula, chart, table, running head, page number), and worn pages (turned, blurred, grainy, JPEG) in German, Japanese, Russian, Greek, Korean and Hindi, plus Arabic for right-to-left order. Each must come back as its title and paragraphs with few letters wrong (German 1 %, Russian 2 %, Greek 3 %, Japanese 5 %, Korean 8 %, Hindi 15 %). A stand-in recogniser checks the rules for unsure pages and photographs on every system. |
+| **Scanned pages** | Real recognition on real pictures: a clean page, a scanned textbook page (formula, chart, table rebuilt cell by cell, running head, page number), and worn pages (turned, blurred, grainy, JPEG) in German, Japanese, Russian, Greek, Korean, Hindi, Arabic and Thai. Each must come back as its title and paragraphs, in reading order, with few letters wrong (German 1 %, Russian 2 %, Greek 3 %, Korean and Thai 4 %, Japanese and Hindi 5 %, Arabic 6 %). A stand-in recogniser checks the rules for unsure pages and photographs on every system. |
 | **Real software** | Pages printed to PDF by a Chromium browser in four layouts, with tables, footnotes, and eight languages in their real fonts (Arabic and Hebrew included). |
 
 Every EPUB produced in the tests goes through an independent structural
@@ -174,17 +174,17 @@ cargo test --workspace --no-fail-fast
 - **Formulas** are not reconstructed; their text comes out as ordinary lines.
 - **Scans** are read by models that ship with the app. Share of letters
   wrong on worn test pages (turned a little, blurred, grainy, JPEG), models
-  alone: English 0 %, German 0.2 %, French 0.5 %, Russian 0 %, Greek 0.5 %,
-  Japanese 2.7 %, Chinese 3.6 %, Korean 3.8 %, Thai 4 %, Hindi 10 %. Arabic
-  is read well from clean scans (about 2 %) and poorly from worn ones; such
-  pages are flagged. On a Mac the system's recognition is asked when the
-  models are unsure. Scripts without a reader (Hebrew, Armenian, Georgian,
-  Tamil and others) stay pictures unless the Mac's recognition knows them.
-  These are pages made for the tests, not a library of real scans.
-  Recognised text has no bold or italic. Tables and formulas on scanned
-  pages are kept as pictures, not rebuilt. Pages turned by up to 4 degrees
-  are straightened; handwriting, curved pages and two pages on one scan are
-  not handled.
+  alone: English, German, Russian, Chinese, Japanese 0 %, Thai 0.2 %,
+  Greek 0.7 %, Korean 0.9 %, French 1.2 %, Hindi 1.4 %, Arabic 1.4 %. On a
+  Mac the system's recognition is asked when the models are unsure. Scripts
+  without a reader (Hebrew, Armenian, Georgian, Tamil and others) stay
+  pictures unless the Mac's recognition knows them. These are pages made
+  for the tests, not a library of real scans; expect more mistakes on real
+  ones. Recognised text has no bold or italic. A table on a scanned page
+  is rebuilt when its cells form an even grid (one line of text per cell);
+  other tables, and all formulas, are kept as pictures. Pages turned by up
+  to 4 degrees are straightened; handwriting, curved pages and two pages
+  on one scan are not handled.
 - **Right-to-left** text follows a simplified version of the Unicode rules:
   numbers and Latin words inside Arabic or Hebrew are handled, deeper
   nesting is not.
@@ -247,8 +247,10 @@ What would make the biggest difference, roughly in order:
       mapping, text that copies as scrambled letters) are drawn and read
       like scans; needs the models or a Mac
 - [ ] **Scanned books: more scripts** — Hebrew, Armenian, Georgian, Tamil
-      and others; better Arabic on worn pages
-- [ ] **Scanned tables and formulas** — rebuilt instead of kept as pictures
+      and others
+- [x] **Scanned tables** — rebuilt when their cells form an even grid
+- [ ] **Scanned tables with merged or multi-line cells, scanned formulas**
+      — rebuilt instead of kept as pictures
 - [ ] **Formulas** — keep them crisp as images first, real maths markup later
 - [ ] **More inputs** — DOCX, HTML, Markdown and plain text into the same
       pipeline

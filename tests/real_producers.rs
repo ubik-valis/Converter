@@ -662,12 +662,10 @@ fn chrome_page_whose_text_cannot_be_decoded_is_read_from_its_picture() {
     );
     assert!(c.issues.iter().any(|i| i.code == "redrawn"));
     assert!(!c.issues.iter().any(|i| i.code == "recognized"));
-    // The formula, the chart and the table come along as pictures.
-    let pictures = c
-        .document
-        .blocks
-        .iter()
-        .filter(|b| matches!(b, B::Image { .. }))
-        .count();
-    assert_eq!(pictures, 3);
+    // The formula and the chart come along as pictures, the table as a
+    // table.
+    let count = |f: fn(&B) -> bool| c.document.blocks.iter().filter(|b| f(b)).count();
+    assert_eq!(count(|b| matches!(b, B::Image { .. })), 2);
+    assert_eq!(count(|b| matches!(b, B::Table { .. })), 1);
+    assert!(got.contains("11.04"), "{got}");
 }

@@ -18,6 +18,8 @@ const DETECT_SIDE: u32 = 1536;
 /// Height every line is scaled to before it is read.
 const LINE_HEIGHT: u32 = 48;
 const MAX_LINE_WIDTH: u32 = 3200;
+/// How many times wider than high a piece of a line may be when read.
+const PIECE: f32 = 12.0;
 
 /// Readers for writing systems the main model does not know.
 const SCRIPTS: [&str; 6] = [
@@ -447,7 +449,116 @@ impl Models {
     }
 
     /// Read lines, a handful at a time.
+    /// Read lines. The readers learnt from short pieces of text, and a
+    /// line across a whole page is several times wider than anything they
+    /// saw: letters get squeezed out, small marks first. So a long line is
+    /// read in pieces, cut where there is a gap in the ink.
     fn read(reader: &mut Reader, img: &RgbImage, lines: &[Found]) -> Result<Vec<Read>, String> {
+        let most = PIECE;
+        // (line, piece, whether a space stood where it was cut off)
+        let mut pieces: Vec<(usize, Found, bool)> = Vec::new();
+        for (i, f) in lines.iter().enumerate() {
+            let (w, h) = (f.x1 - f.x0, (f.y1 - f.y0).max(1));
+            if (w as f32) <= most * 1.3 * h as f32 {
+                pieces.push((i, *f, false));
+                continue;
+            }
+            // Ink per column.
+            let crop = imageops::crop_imm(img, f.x0, f.y0, w, h).to_image();
+            let gray = imageops::grayscale(&crop);
+            let (mut lo, mut hi) = (255u8, 0u8);
+            for p in gray.pixels() {
+                lo = lo.min(p.0[0]);
+                hi = hi.max(p.0[0]);
+            }
+            let mid = lo as u32 + (hi.saturating_sub(lo)) as u32 / 2;
+            let dark = gray.pixels().filter(|p| (p.0[0] as u32) < mid).count();
+            let ink_is_dark = dark * 2 < (w * h) as usize;
+            let empty: Vec<bool> = (0..w)
+                .map(|x| (0..h).all(|y| ((gray.get_pixel(x, y).0[0] as u32) < mid) != ink_is_dark))
+                .collect();
+            let want = ((w as f32 / (most * h as f32)).ceil() as u32).max(2);
+            let step = w / want;
+            let mut start = 0u32;
+            for k in 1..want {
+                // The widest gap near where the cut should fall.
+                let (from, to) = (k * step - step / 3, k * step + step / 3);
+                let (mut best, mut x) = (None::<(u32, u32)>, from.max(start + h));
+                while x < to.min(w) {
+                    if empty[x as usize] {
+                        let a = x;
+                        while x < w && empty[x as usize] {
+                            x += 1;
+                        }
+                        if best.is_none_or(|(a0, b0)| x - a > b0 - a0) {
+                            best = Some((a, x));
+                        }
+                    } else {
+                        x += 1;
+                    }
+                }
+                let Some((a, b)) = best else { continue };
+                let cut = (a + b) / 2;
+                let space = (b - a) as f32 > 0.2 * h as f32;
+                pieces.push((
+                    i,
+                    Found {
+                        x0: f.x0 + start,
+                        x1: f.x0 + cut,
+                        ..*f
+                    },
+                    space,
+                ));
+                start = cut;
+            }
+            pieces.push((
+                i,
+                Found {
+                    x0: f.x0 + start,
+                    ..*f
+                },
+                false,
+            ));
+        }
+        let boxes: Vec<Found> = pieces.iter().map(|p| p.1).collect();
+        let reads = Self::read_pieces(reader, img, &boxes)?;
+        let mut out: Vec<Read> = lines
+            .iter()
+            .map(|_| Read {
+                chars: Vec::new(),
+                sure: 0.0,
+            })
+            .collect();
+        let mut weight = vec![0.0f32; lines.len()];
+        for ((i, piece, space), r) in pieces.iter().zip(reads) {
+            let line = &lines[*i];
+            let whole = (line.x1 - line.x0).max(1) as f32;
+            let (off, part) = (
+                (piece.x0 - line.x0) as f32 / whole,
+                (piece.x1 - piece.x0) as f32,
+            );
+            let o = &mut out[*i];
+            o.chars
+                .extend(r.chars.iter().map(|(c, at)| (*c, off + at * part / whole)));
+            if *space && o.chars.last().is_some_and(|c| c.0 != ' ') {
+                o.chars.push((' ', off + part / whole));
+            }
+            o.sure += r.sure * part;
+            weight[*i] += part;
+        }
+        for (o, w) in out.iter_mut().zip(weight) {
+            if w > 0.0 {
+                o.sure /= w;
+            }
+        }
+        Ok(out)
+    }
+
+    fn read_pieces(
+        reader: &mut Reader,
+        img: &RgbImage,
+        lines: &[Found],
+    ) -> Result<Vec<Read>, String> {
         let mut order: Vec<usize> = (0..lines.len()).collect();
         let width = |f: &Found| {
             let (w, h) = ((f.x1 - f.x0) as f32, (f.y1 - f.y0) as f32);
@@ -553,6 +664,58 @@ impl Models {
             .expect("just loaded");
         f(r)
     }
+}
+
+/// Where full stops stand in a line, as fractions of its width: small
+/// round marks on the line the letters stand on, with nothing above or
+/// below them. `top`, `bottom` and `stands` are what [`ink`] gave.
+fn full_stops(gray: &GrayImage, top: f32, bottom: f32, stands: f32) -> Vec<f32> {
+    let (w, h) = gray.dimensions();
+    let (mut lo, mut hi) = (255u8, 0u8);
+    for p in gray.pixels() {
+        lo = lo.min(p.0[0]);
+        hi = hi.max(p.0[0]);
+    }
+    if hi - lo < 40 || h < 8 {
+        return Vec::new();
+    }
+    let mid = lo as u32 + (hi - lo) as u32 / 2;
+    let dark = gray.pixels().filter(|p| (p.0[0] as u32) < mid).count();
+    let ink_is_dark = dark * 2 < (w * h) as usize;
+    let is_ink = |x: u32, y: u32| ((gray.get_pixel(x, y).0[0] as u32) < mid) == ink_is_dark;
+    let (y0, y1) = ((top * h as f32) as u32, ((bottom * h as f32) as u32).min(h));
+    let high = (y1.saturating_sub(y0)) as f32;
+    let base = stands * h as f32;
+    let mut out = Vec::new();
+    let mut x = 0;
+    while x < w {
+        if !(y0..y1).any(|y| is_ink(x, y)) {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        let (mut r0, mut r1) = (u32::MAX, 0u32);
+        while x < w {
+            let rows: Vec<u32> = (y0..y1).filter(|&y| is_ink(x, y)).collect();
+            let (Some(a), Some(b)) = (rows.first(), rows.last()) else {
+                break;
+            };
+            r0 = r0.min(*a);
+            r1 = r1.max(*b);
+            x += 1;
+        }
+        let (wide, tall) = ((x - start) as f32, (r1 - r0 + 1) as f32);
+        let small = |v: f32| v >= 0.07 * high && v <= 0.17 * high;
+        if small(wide)
+            && small(tall)
+            && wide < 2.0 * tall
+            && tall < 2.0 * wide
+            && ((r1 + 1) as f32 - base).abs() <= 0.15 * high
+        {
+            out.push((start as f32 + wide / 2.0) / w as f32);
+        }
+    }
+    out
 }
 
 /// The picture turned about its middle so that lines leaning by `angle`
@@ -663,6 +826,21 @@ impl Recognizer for Models {
             img
         };
         let (mut regions, text) = self.regions(&img)?;
+        // A title at the top of a page is sometimes called both a heading
+        // and a running head. It is a heading.
+        let headings: Vec<Region> = regions
+            .iter()
+            .filter(|r| r.kind == Kind::Heading)
+            .copied()
+            .collect();
+        regions.retain(|r| {
+            r.kind != Kind::Furniture
+                || !headings.iter().any(|t| {
+                    let shared = (t.x1.min(r.x1) - t.x0.max(r.x0)).max(0.0)
+                        * (t.y1.min(r.y1) - t.y0.max(r.y0)).max(0.0);
+                    shared > 0.6 * ((r.x1 - r.x0) * (r.y1 - r.y0)).max(1e-9)
+                })
+        });
 
         // A few words right beside a picture that the layout does not
         // call text are its labels: the names of the axes, a legend. They
@@ -705,6 +883,39 @@ impl Recognizer for Models {
             }
         }
 
+        // Marks stacked above or below the letters are sometimes found as
+        // a line of their own, lying across the line they belong to.
+        let part_of = |a: &Found, b: &Found| {
+            let area = |f: &Found| (f.x1 - f.x0) as u64 * (f.y1 - f.y0) as u64;
+            let over = |a0: u32, a1: u32, b0: u32, b1: u32| a1.min(b1).saturating_sub(a0.max(b0));
+            area(a) < area(b)
+                && over(a.y0, a.y1, b.y0, b.y1) * 2 >= a.y1 - a.y0
+                && over(a.x0, a.x1, b.x0, b.x1) * 5 >= (a.x1 - a.x0) * 4
+        };
+        let whole = found.clone();
+        found.retain(|a| !whole.iter().any(|b| part_of(a, b)));
+
+        // Running heads and page numbers are no larger than the text. A
+        // line well above that size is a title, also when the layout takes
+        // it for a running head.
+        let mut heights: Vec<u32> = found.iter().map(|f| f.y1 - f.y0).collect();
+        heights.sort_unstable();
+        let ordinary = heights.get(heights.len() / 2).copied().unwrap_or(0) as f32;
+        for f in &found {
+            if ((f.y1 - f.y0) as f32) < 1.4 * ordinary {
+                continue;
+            }
+            let (x, y) = (
+                (f.x0 + f.x1) as f32 / 2.0 / w as f32,
+                (f.y0 + f.y1) as f32 / 2.0 / h as f32,
+            );
+            for r in regions.iter_mut().filter(|r| {
+                r.kind == Kind::Furniture && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1
+            }) {
+                r.kind = Kind::Heading;
+            }
+        }
+
         // Words in pictures, formulas, tables and running heads are not
         // read: they stay in the picture, or are left out.
         found = found
@@ -715,7 +926,12 @@ impl Recognizer for Models {
                     (f.y0 + f.y1) as f32 / 2.0 / h as f32,
                 );
                 !regions.iter().any(|r| {
-                    r.kind != Kind::Heading && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1
+                    // The words of a table are read: it may be rebuilt.
+                    !matches!(r.kind, Kind::Heading | Kind::Table)
+                        && x >= r.x0
+                        && x <= r.x1
+                        && y >= r.y0
+                        && y <= r.y1
                 })
             })
             .collect();
@@ -830,7 +1046,7 @@ impl Recognizer for Models {
             if let Some(wd) = cur.take() {
                 words.push(wd);
             }
-            let words: Vec<Word> = words
+            let mut words: Vec<Word> = words
                 .into_iter()
                 .map(|(text, a, b)| Word {
                     // The readers report letters from left to right.
@@ -839,6 +1055,25 @@ impl Recognizer for Models {
                     x1: (f.x0 as f32 + ((b + step / 2.0).min(1.0)) * bw) / w as f32,
                 })
                 .collect();
+            // The reader for Arabic leaves out full stops. They are plain
+            // to see, so they are taken from the ink.
+            let rtl = |w: &Word| w.text.chars().any(super::right_to_left);
+            if words.iter().any(rtl) && !words.iter().any(|w| w.text.contains('.')) {
+                for dot in full_stops(&gray, a, b, stands) {
+                    let x = (f.x0 as f32 + dot * bw) / w as f32;
+                    // The word it ends stands to its right.
+                    let word = words
+                        .iter_mut()
+                        .filter(|wd| (wd.x0 + wd.x1) / 2.0 > x)
+                        .min_by(|p, q| p.x0.total_cmp(&q.x0));
+                    if let Some(word) = word
+                        && rtl(word)
+                        && word.text.chars().last().is_some_and(char::is_alphanumeric)
+                    {
+                        word.text.push('.');
+                    }
+                }
+            }
             if !words.is_empty() {
                 lines.push(Line {
                     top,

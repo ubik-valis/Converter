@@ -24,6 +24,14 @@ First public version.
   (PP-OCRv6, with PP-OCRv5 readers for Cyrillic, Greek, Arabic, Korean,
   Devanagari and Thai) and runs on the device. Crooked pages are
   straightened first.
+- Long lines of a scan are read in pieces, which the readers handle better;
+  full stops in Arabic, which its reader leaves out, are taken from the
+  page; stray marks above and below Thai and Hindi letters no longer break
+  paragraphs; a large title is kept when the layout takes it for a running
+  head.
+- A table on a scanned page is rebuilt as a real table when its cells form
+  an even grid. Formulas and tables that stay pictures are saved as sharp
+  black-on-white PNG.
 - Pages whose text is there but cannot be decoded (it copies as scrambled
   letters or empty boxes) are drawn as pictures and read by the same text
   recognition. Scrambled text that looks like ordinary words in another
@@ -48,9 +56,9 @@ First public version.
 
 ### Known limitations
 - Scans in scripts without a reader (Hebrew, Armenian, Georgian, Tamil and
-  others) stay pictures on Windows and Linux; worn Arabic scans are read
-  poorly.
-  Tables and formulas on scanned pages are kept as pictures. Formulas and
+  others) stay pictures on Windows and Linux.
+  Formulas, and tables with merged or multi-line cells, on scanned pages
+  are kept as pictures. Formulas and
   line drawings in ordinary PDFs are not reconstructed.
   yet".
 - The installers are not code-signed yet: macOS and Windows warn on first

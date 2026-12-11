@@ -244,6 +244,36 @@ fn hangs(text: &str) -> bool {
     })
 }
 
+/// Dark ink on light paper, stretched so that the paper is white and
+/// the ink black. A picture that is light on dark, or without contrast,
+/// is left as it is.
+fn on_white(gray: &image::GrayImage) -> image::GrayImage {
+    let mut count = [0usize; 256];
+    for p in gray.pixels() {
+        count[p.0[0] as usize] += 1;
+    }
+    let total = gray.width() as usize * gray.height() as usize;
+    let level = |share: f32| {
+        let mut run = 0usize;
+        (0..256usize)
+            .find(|&v| {
+                run += count[v];
+                run as f32 >= share * total as f32
+            })
+            .unwrap_or(255) as f32
+    };
+    // Paper is most of the picture; ink is its darkest few per cent.
+    let (ink, paper) = (level(0.01), level(0.6));
+    if paper < 150.0 || paper - ink < 60.0 {
+        return gray.clone();
+    }
+    let (lo, hi) = (ink + 0.1 * (paper - ink), paper - 0.15 * (paper - ink));
+    image::GrayImage::from_fn(gray.width(), gray.height(), |x, y| {
+        let v = (gray.get_pixel(x, y).0[0] as f32 - lo) / (hi - lo);
+        image::Luma([(v.clamp(0.0, 1.0) * 255.0).round() as u8])
+    })
+}
+
 /// The pictures, formulas and tables of a scanned page, cut out of it.
 fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
     // The layout sometimes names one thing twice (a chart and the picture
@@ -289,7 +319,15 @@ fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
         }
         let part = img.crop_imm(x0, y0, x1 - x0, y1 - y0);
         let mut data = Vec::new();
-        let photo = page.mime == "image/jpeg";
+        // A formula or a table is black on white: JPEG would smear it,
+        // and readers that darken the page need its paper to be white.
+        let line_art = matches!(r.kind, Kind::Formula | Kind::Table);
+        let part = if line_art {
+            image::DynamicImage::ImageLuma8(on_white(&part.to_luma8()))
+        } else {
+            part
+        };
+        let photo = page.mime == "image/jpeg" && !line_art;
         let done = if photo {
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 88)
                 .encode_image(&part.to_rgb8())
@@ -326,6 +364,79 @@ fn cut_out(page: &RawImage, regions: &[Region]) -> Vec<RawImage> {
     out
 }
 
+/// The lines of the grid of a table (x0, y0, x1, y1, as fractions of the
+/// picture), if the pieces of text in it form one: rows of the same number
+/// of cells, standing in columns that do not reach into each other.
+fn grid(table: &Region, lines: &[Line]) -> Option<Vec<[f32; 4]>> {
+    // (left, right, top, bottom)
+    let mut cells: Vec<[f32; 4]> = lines
+        .iter()
+        .filter(|l| l.bottom > l.top && !l.words.is_empty() && table.holds(l))
+        .map(|l| {
+            let x0 = l.words.iter().map(|w| w.x0).fold(f32::MAX, f32::min);
+            let x1 = l.words.iter().map(|w| w.x1).fold(f32::MIN, f32::max);
+            [x0, x1, l.top, l.bottom]
+        })
+        .collect();
+    cells.sort_by(|a, b| (a[2] + a[3]).total_cmp(&(b[2] + b[3])));
+    let mut rows: Vec<Vec<[f32; 4]>> = Vec::new();
+    for c in cells {
+        let mid = (c[2] + c[3]) / 2.0;
+        match rows.last_mut() {
+            Some(row) if mid < row.iter().map(|c| c[3]).fold(f32::MIN, f32::max) => row.push(c),
+            _ => rows.push(vec![c]),
+        }
+    }
+    let n = rows.first()?.len();
+    if rows.len() < 2 || n < 2 || rows.iter().any(|r| r.len() != n) {
+        return None;
+    }
+    for row in &mut rows {
+        row.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    }
+    let edge = |k: usize, far: bool, side: usize| {
+        let all = rows.iter().map(|r| r[k][side]);
+        if far {
+            all.fold(f32::MIN, f32::max)
+        } else {
+            all.fold(f32::MAX, f32::min)
+        }
+    };
+    let mut xs = vec![table.x0.min(edge(0, false, 0))];
+    for k in 0..n - 1 {
+        let (end, start) = (edge(k, true, 1), edge(k + 1, false, 0));
+        if end >= start {
+            return None;
+        }
+        xs.push((end + start) / 2.0);
+    }
+    xs.push(table.x1.max(edge(n - 1, true, 1)));
+    let mut ys = vec![
+        table
+            .y0
+            .min(rows[0].iter().map(|c| c[2]).fold(f32::MAX, f32::min)),
+    ];
+    for pair in rows.windows(2) {
+        let end = pair[0].iter().map(|c| c[3]).fold(f32::MIN, f32::max);
+        let start = pair[1].iter().map(|c| c[2]).fold(f32::MAX, f32::min);
+        if end >= start {
+            return None;
+        }
+        ys.push((end + start) / 2.0);
+    }
+    let last = rows.last()?;
+    ys.push(
+        table
+            .y1
+            .max(last.iter().map(|c| c[3]).fold(f32::MIN, f32::max)),
+    );
+    let (left, right) = (xs[0], xs[xs.len() - 1]);
+    let (top, bottom) = (ys[0], ys[ys.len() - 1]);
+    let mut out: Vec<[f32; 4]> = xs.iter().map(|&x| [x, top, x, bottom]).collect();
+    out.extend(ys.iter().map(|&y| [left, y, right, y]));
+    Some(out)
+}
+
 /// Whether the ink of a line reaches below the line its letters stand on.
 fn tails(l: &Line) -> bool {
     match l.base {
@@ -341,7 +452,9 @@ fn tails(l: &Line) -> bool {
 /// read.
 pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     // (page, picture, lines, regions)
-    let mut read: Vec<(usize, usize, Vec<Line>, Vec<Region>)> = Vec::new();
+    // (page, picture, lines, regions, drawn lines of rebuilt tables)
+    type Seen = (usize, usize, Vec<Line>, Vec<Region>, Vec<[f32; 4]>);
+    let mut read: Vec<Seen> = Vec::new();
     let mut shaky = 0usize;
     // Pages whose own text cannot be decoded were drawn as pictures. Where
     // the picture can be read, it takes the place of everything on the page.
@@ -393,7 +506,23 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
             continue;
         }
         let sure = seen.sure;
-        let regions = seen.regions;
+        let mut regions = seen.regions;
+        // A table whose cells form an even grid is rebuilt as a table:
+        // its words stay text, and the lines of the grid are drawn in for
+        // the layout to find. Any other table stays a picture.
+        let mut drawn_lines: Vec<[f32; 4]> = Vec::new();
+        regions.retain(|r| {
+            if r.kind != Kind::Table {
+                return true;
+            }
+            match grid(r, &seen.lines) {
+                Some(g) => {
+                    drawn_lines.extend(g);
+                    false
+                }
+                None => true,
+            }
+        });
         let lines: Vec<Line> = seen
             .lines
             .into_iter()
@@ -416,7 +545,7 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
             if sure < SHAKY {
                 shaky += 1;
             }
-            read.push((pi, ii, lines, regions));
+            read.push((pi, ii, lines, regions, drawn_lines));
         }
     }
 
@@ -425,7 +554,7 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     // paragraphs fall apart.
     let heights: Vec<f32> = read
         .iter()
-        .flat_map(|(pi, ii, lines, _)| {
+        .flat_map(|(pi, ii, lines, _, _)| {
             let h = raw.pages[*pi].images[*ii].h;
             lines.iter().map(move |l| {
                 let ink = (l.bottom - l.top) * h;
@@ -436,18 +565,49 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         .collect();
     let usual = median(heights);
 
-    for (pi, ii, lines, regions) in &read {
+    for (pi, ii, lines, regions, drawn_lines) in &read {
         let page = &mut raw.pages[*pi];
         let img = page.images.remove(*ii);
+        for l in drawn_lines {
+            let (x0, x1) = (img.x + l[0] * img.w, img.x + l[2] * img.w);
+            let (y0, y1) = (img.y + l[1] * img.h, img.y + l[3] * img.h);
+            page.rules.push(crate::pdf::Rule {
+                x0: x0 - 0.25,
+                y0: y0 - 0.25,
+                x1: x1 + 0.25,
+                y1: y1 + 0.25,
+            });
+        }
         page.images.extend(cut_out(&img, regions));
-        for l in lines {
+        // Marks stacked above and below letters (Thai, Hindi, Vietnamese)
+        // make the box of a line taller here and there. A line that sits
+        // at the usual distance from the lines above and below it is still
+        // a line of the same text.
+        let stands = |l: &Line| l.base.unwrap_or(l.bottom);
+        let steps: Vec<f32> = lines
+            .windows(2)
+            .map(|p| stands(&p[1]) - stands(&p[0]))
+            .filter(|d| *d > 0.0)
+            .collect();
+        let step = median(steps);
+        let even = |a: &Line, b: &Line| {
+            let d = stands(b) - stands(a);
+            step > 0.0 && d > 0.8 * step && d < 1.2 * step
+        };
+        for (li, l) in lines.iter().enumerate() {
             let heading = regions
                 .iter()
                 .any(|r| r.kind == Kind::Heading && r.holds(l));
             let hang = tails(l);
             let ink = (l.bottom - l.top) * img.h;
             let full = if hang { ink } else { ink * 1.22 };
-            let ordinary = usual > 0.0 && full > 0.72 * usual && full < 1.3 * usual;
+            let between = li > 0
+                && li + 1 < lines.len()
+                && even(&lines[li - 1], l)
+                && even(l, &lines[li + 1]);
+            let ordinary = usual > 0.0
+                && full > 0.72 * usual
+                && (full < 1.3 * usual || (between && !heading && full < 1.9 * usual));
             let full = if ordinary { usual } else { full };
             let size = ((full * 0.86) * 2.0).round() / 2.0;
             let bottom = img.y + l.bottom * img.h;
