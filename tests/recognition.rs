@@ -516,3 +516,27 @@ fn every_script_reader_reads_its_script() {
         assert!(c.issues.iter().any(|i| i.code == "recognized"));
     }
 }
+
+/// A long scan reports each page before it is read, and stops when told
+/// to: nothing is made of a book that was stopped.
+#[test]
+fn a_long_scan_reports_its_pages_and_can_be_stopped() {
+    let pdf = scan_pdf(vec![blank(), blank(), blank()]);
+    let rec = typed_page();
+
+    let mut seen = Vec::new();
+    let done = converter::convert_pdf_watched(pdf.clone(), &options(), Some(&rec), &mut |p| {
+        seen.push((p.page, p.pages));
+        true
+    });
+    assert!(done.is_ok());
+    assert_eq!(seen, vec![(1, 3), (2, 3), (3, 3)]);
+
+    let mut asked = 0;
+    let stopped = converter::convert_pdf_watched(pdf, &options(), Some(&rec), &mut |p| {
+        asked += 1;
+        p.page < 2
+    });
+    assert!(matches!(stopped, Err(converter::Error::Cancelled)));
+    assert_eq!(asked, 2);
+}

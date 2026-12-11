@@ -67,9 +67,29 @@ pub fn pdf_to_document_with(
     opts: &Options,
     recognizer: Option<&dyn ocr::Recognizer>,
 ) -> Result<(ir::Document, Vec<quality::Issue>), Error> {
+    document_watched(bytes, opts, recognizer, &mut |_| true)
+}
+
+/// How far a conversion has come. Only reading pictures of pages takes
+/// long, so that is what is reported: the page about to be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// The page being read, counted from 1.
+    pub page: usize,
+    /// How many pages the PDF has.
+    pub pages: usize,
+}
+
+fn document_watched(
+    bytes: Vec<u8>,
+    opts: &Options,
+    recognizer: Option<&dyn ocr::Recognizer>,
+    go_on: &mut dyn FnMut(Progress) -> bool,
+) -> Result<(ir::Document, Vec<quality::Issue>), Error> {
     let mut raw = pdf::load_with(bytes, recognizer.is_some())?;
     if let Some(rec) = recognizer {
-        ocr::apply(&mut raw, rec);
+        let mut step = |page, pages| go_on(Progress { page, pages });
+        ocr::apply_watched(&mut raw, rec, &mut step).ok_or(Error::Cancelled)?;
     }
     Ok(layout::analyze(raw, opts))
 }
@@ -91,7 +111,19 @@ pub fn convert_pdf_with(
     opts: &Options,
     recognizer: Option<&dyn ocr::Recognizer>,
 ) -> Result<Conversion, Error> {
-    let (document, issues) = pdf_to_document_with(bytes, opts, recognizer)?;
+    convert_pdf_watched(bytes, opts, recognizer, &mut |_| true)
+}
+
+/// Like [`convert_pdf_with`], for long books: `go_on` is called before
+/// each page that text recognition reads. When it answers no, the
+/// conversion stops with [`Error::Cancelled`].
+pub fn convert_pdf_watched(
+    bytes: Vec<u8>,
+    opts: &Options,
+    recognizer: Option<&dyn ocr::Recognizer>,
+    go_on: &mut dyn FnMut(Progress) -> bool,
+) -> Result<Conversion, Error> {
+    let (document, issues) = document_watched(bytes, opts, recognizer, go_on)?;
     let warnings = issues.iter().map(|i| i.message.clone()).collect();
     let quality = quality::quality(&issues);
     let modified = opts.modified.clone().unwrap_or_else(epub::now_utc);

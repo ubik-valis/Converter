@@ -451,6 +451,18 @@ fn tails(l: &Line) -> bool {
 /// Read the pages that are pictures of text. Returns how many pages were
 /// read.
 pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
+    apply_watched(raw, rec, &mut |_, _| true).unwrap_or(0)
+}
+
+/// Like [`apply`]. Before each page that is read, `go_on` is told which
+/// page it is and how many the PDF has; when it answers no, reading stops
+/// and nothing is returned.
+pub fn apply_watched(
+    raw: &mut RawDoc,
+    rec: &dyn Recognizer,
+    go_on: &mut dyn FnMut(usize, usize) -> bool,
+) -> Option<usize> {
+    let pages = raw.pages.len();
     // (page, picture, lines, regions)
     // (page, picture, lines, regions, drawn lines of rebuilt tables)
     type Seen = (usize, usize, Vec<Line>, Vec<Region>, Vec<[f32; 4]>);
@@ -460,11 +472,19 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     // the picture can be read, it takes the place of everything on the page.
     let mut redrawn = 0usize;
     let mut drawn: Vec<Option<(RawImage, Page)>> = Vec::new();
-    for page in &mut raw.pages {
-        let seen = page.drawn.take().and_then(|img| {
-            let seen = rec.recognize(&img.data).ok()?;
-            (seen.sure >= SHAKY).then_some((img, seen))
-        });
+    for (pi, page) in raw.pages.iter_mut().enumerate() {
+        let Some(img) = page.drawn.take() else {
+            drawn.push(None);
+            continue;
+        };
+        if !go_on(pi + 1, pages) {
+            return None;
+        }
+        let seen = rec
+            .recognize(&img.data)
+            .ok()
+            .filter(|seen| seen.sure >= SHAKY)
+            .map(|seen| (img, seen));
         drawn.push(seen);
     }
     for (pi, was_drawn) in drawn.into_iter().enumerate() {
@@ -497,10 +517,15 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
         };
         let seen = match was_drawn {
             Some((_, seen)) => seen,
-            None => match rec.recognize(&img.data) {
-                Ok(seen) => seen,
-                Err(_) => continue,
-            },
+            None => {
+                if !go_on(pi + 1, pages) {
+                    return None;
+                }
+                match rec.recognize(&img.data) {
+                    Ok(seen) => seen,
+                    Err(_) => continue,
+                }
+            }
         };
         if seen.sure < USABLE {
             continue;
@@ -657,5 +682,5 @@ pub fn apply(raw: &mut RawDoc, rec: &dyn Recognizer) -> usize {
     raw.recognized_pages = read.len();
     raw.redrawn_pages = redrawn.min(read.len());
     raw.unsure_pages = shaky.min(read.len());
-    read.len()
+    Some(read.len())
 }

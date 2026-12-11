@@ -70,6 +70,7 @@ impl From<Error> for Failure {
             Error::Empty => "empty",
             Error::Internal(_) => "internal",
             Error::Io(_) => "io",
+            Error::Cancelled => "cancelled",
         };
         Failure {
             code,
@@ -177,13 +178,25 @@ fn expand(paths: &[String]) -> Dropped {
     dropped
 }
 
-/// Convert one PDF. A PDF from a dropped folder (`root`) goes into that
-/// folder's own output folder, laid out like the original; any other PDF
-/// goes to `out_dir`, or beside the PDF. The PDF is only read.
+#[cfg(test)]
 fn convert_file(
     input: &Path,
     out_dir: Option<&Path>,
     root: Option<&Path>,
+) -> Result<Book, Failure> {
+    convert_file_watched(input, out_dir, root, &mut |_| true)
+}
+
+/// Convert one PDF. A PDF from a dropped folder (`root`) goes into that
+/// folder's own output folder, laid out like the original; any other PDF
+/// goes to `out_dir`, or beside the PDF. The PDF is only read. `go_on`
+/// hears of every scanned page about to be read and may stop the
+/// conversion; nothing is written then.
+fn convert_file_watched(
+    input: &Path,
+    out_dir: Option<&Path>,
+    root: Option<&Path>,
+    go_on: &mut dyn FnMut(converter::Progress) -> bool,
 ) -> Result<Book, Failure> {
     let bytes = std::fs::read(input).map_err(Error::Io)?;
     let stem = input
@@ -195,7 +208,8 @@ fn convert_file(
         fallback_title: Some(stem.clone()),
         ..Options::default()
     };
-    let result = converter::convert_pdf(bytes, &options)?;
+    let recognizer = converter::ocr::system();
+    let result = converter::convert_pdf_watched(bytes, &options, recognizer.as_deref(), go_on)?;
     let out_root = root.map(|r| batch::output_root(r, out_dir));
     let dir = match (&out_root, root) {
         (Some(o), Some(r)) => batch::output_dir(o, r, input),
@@ -268,18 +282,45 @@ fn gone() -> Failure {
     }
 }
 
+/// Set when the window asks to stop the book being converted.
+#[derive(Default)]
+struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+/// Told to the window while the pages of a scan are read.
+#[derive(Clone, Serialize)]
+struct Reading {
+    page: usize,
+    pages: usize,
+}
+
 #[tauri::command]
 async fn convert(
+    window: tauri::Window,
     shelf: tauri::State<'_, Shelf>,
+    stop: tauri::State<'_, Stop>,
     input: String,
     out_dir: Option<String>,
     root: Option<String>,
 ) -> Result<Done, Failure> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter as _;
+    let stop = stop.0.clone();
+    stop.store(false, Ordering::SeqCst);
     let task = tauri::async_runtime::spawn_blocking(move || {
-        convert_file(
+        convert_file_watched(
             Path::new(&input),
             out_dir.as_deref().map(Path::new),
             root.as_deref().map(Path::new),
+            &mut |p| {
+                let _ = window.emit(
+                    "reading",
+                    Reading {
+                        page: p.page,
+                        pages: p.pages,
+                    },
+                );
+                !stop.load(Ordering::SeqCst)
+            },
         )
     });
     let book = task.await.unwrap_or_else(|e| {
@@ -294,6 +335,12 @@ async fn convert(
     let done = summary(id, &book);
     books.open.insert(id, book);
     Ok(done)
+}
+
+/// Stop the book that is being converted. Nothing is written for it.
+#[tauri::command]
+fn cancel(stop: tauri::State<'_, Stop>) {
+    stop.0.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -338,6 +385,7 @@ fn version() -> &'static str {
 fn main() {
     tauri::Builder::default()
         .manage(Shelf::default())
+        .manage(Stop::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -350,6 +398,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             convert,
+            cancel,
             dropped,
             review,
             save_review,

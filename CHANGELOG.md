@@ -29,6 +29,14 @@ First public version.
   page; stray marks above and below Thai and Hindi letters no longer break
   paragraphs; a large title is kept when the layout takes it for a running
   head.
+- Charts and diagrams drawn with lines and curves in ordinary PDFs are
+  kept as pictures, with the words that label them. Before, they were
+  dropped and their labels ended up in the text. Drawings made only of
+  straight horizontal and vertical lines (plain bar charts, block diagrams
+  without arrows) are still not recognised as drawings.
+- While a scan is read, the app says which page it is at, and removing the
+  book from the list stops it. For other programs: `convert_pdf_watched`
+  and `Error::Cancelled`.
 - A table on a scanned page is rebuilt as a real table when its cells form
   an even grid. Formulas and tables that stay pictures are saved as sharp
   black-on-white PNG.
@@ -58,8 +66,7 @@ First public version.
 - Scans in scripts without a reader (Hebrew, Armenian, Georgian, Tamil and
   others) stay pictures on Windows and Linux.
   Formulas, and tables with merged or multi-line cells, on scanned pages
-  are kept as pictures. Formulas and
-  line drawings in ordinary PDFs are not reconstructed.
+  are kept as pictures. Formulas in ordinary PDFs are not reconstructed.
   yet".
 - The installers are not code-signed yet: macOS and Windows warn on first
   start.

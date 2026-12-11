@@ -249,6 +249,8 @@ What would make the biggest difference, roughly in order:
 - [ ] **Scanned books: more scripts** — Hebrew, Armenian, Georgian, Tamil
       and others
 - [x] **Scanned tables** — rebuilt when their cells form an even grid
+- [x] **Drawn charts and diagrams** in ordinary PDFs kept as pictures
+- [x] **Progress and stop** for long scans
 - [ ] **Scanned tables with merged or multi-line cells, scanned formulas**
       — rebuilt instead of kept as pictures
 - [ ] **Formulas** — keep them crisp as images first, real maths markup later
