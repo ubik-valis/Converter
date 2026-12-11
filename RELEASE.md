@@ -4,8 +4,8 @@
 
 These are the owner's decisions; nothing here can be settled by a script.
 
-- [ ] **Licence.** Choose one and add `LICENSE`. Until then all rights are
-      reserved and nobody else may legally use or share the code.
+- [x] **Licence.** MIT (`LICENSE`). The copyright line names the GitHub
+      account; change it to a legal name if you prefer.
 - [ ] **Publisher details** in `app/ui/publisher.js`, `site/impressum.html`
       and `site/privacy.html` (legal notice under § 5 DDG, privacy policy).
       The release workflow refuses to build while they are empty.
@@ -51,3 +51,25 @@ Intel), Windows and Linux plus the command-line tool, and attaches
 checksums, the third-party notices and a component list (`sbom.cdx.json`).
 The release is created as a **draft**: look it over on GitHub, then publish
 it by hand.
+
+## Text-recognition models and their runtime
+
+The installers carry `app/models` (about 220 MB of models plus the runtime
+library). The release workflow
+
+1. fetches the models with `scripts/fetch_models.py` (pinned revisions,
+   SHA-256 checked),
+2. builds ONNX Runtime 1.32.0 from source with `--no_telemetry` for each
+   target (cached afterwards; the first build takes about an hour per
+   system),
+3. refuses to go on if the built library still contains Microsoft's
+   reporting code,
+4. puts the library next to the models, where the app and the command-line
+   tool look for it.
+
+- [ ] First run of the runtime build watched and fixed where needed (it has
+      never run).
+- [ ] On macOS, check that the signed and notarised app still loads
+      `libonnxruntime.dylib` from its resources.
+- [ ] Never copy the runtime from `scripts/fetch_models.py --dev-runtime`
+      into a release: that is Microsoft's build with usage reporting.

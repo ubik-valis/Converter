@@ -106,3 +106,69 @@ texts, licences or third-party rights. Newest first.
   refuses to build while the publisher details (legal notice) are empty.
   Licence, publisher details, trademark check and code signing remain the
   owner's decisions and are listed in `RELEASE.md`.
+
+## 2026-12-10 · Licence
+- **Decision (owner, 2026-12-10):** the project is released under the MIT
+  licence.
+
+## 2026-12-10 · Text recognition for scanned pages (AI feature)
+- **Change:** pages that are pictures of text are read by the operating
+  system's text recognition (Apple Vision, macOS only) and then converted.
+- **Rule:** EU AI Act Art. 50 (transparency); DSGVO, local-first; CLAUDE.md
+  stop-and-ask for AI features. Approved by the owner on 2026-12-10
+  ("On-device AI").
+- **Decision:** recognition runs on the device through a system framework.
+  No model is bundled or downloaded, no third-party SDK is added, nothing
+  leaves the computer, no new permission is needed. It recognises printed
+  text only; it generates no content. Every book with machine-read pages
+  carries a note saying so, and the About window explains it. It can be
+  switched off on the command line (`--no-text-recognition`).
+
+## 2026-12-10 · Bundled models for text recognition and layout (AI feature)
+- **Change:** scanned pages are read by models shipped inside the app:
+  PP-OCRv6 (text lines and reading), PP-DocLayoutV4 (what is text, picture,
+  formula, table, running head) and three PP-OCRv5 script readers. They run
+  through ONNX Runtime. On macOS the system's recognition is used as well.
+- **Rule:** EU AI Act Art. 50; DSGVO and TDDDG § 25 (nothing sent, no
+  tracking); UrhG / licence rule (permissive only); CLAUDE.md stop-and-ask
+  for AI features, third-party components and anything sent to third
+  parties.
+- **Decisions (owner, 2026-12-10):** "check the licenses, then implement
+  them"; download of the model files approved; **option 1: a self-built
+  ONNX Runtime without reporting.**
+- **Licences:** all models Apache-2.0 (checked at the source, see
+  `ASSETS.md`), ONNX Runtime MIT, the `ort` wrapper MIT or Apache-2.0.
+  DocLayout-YOLO was rejected (AGPL-3.0).
+- **Usage reporting in ONNX Runtime:** Microsoft's official builds send
+  usage events to Microsoft by default. Such a build must not be shipped.
+  The release workflow builds the runtime from source with `--no_telemetry`
+  and refuses to continue if the library still contains the reporting code.
+  In addition the converter sets `ORT_DISABLE_TELEMETRY=1` before the
+  library is loaded, whatever build it is.
+- **Incident, 2026-12-10:** during the first trials on the developer's Mac,
+  Microsoft's official build was started seven times with reporting on,
+  with dummy input and no user files. It created an identifier folder,
+  which was removed. What was transmitted is not known. All later runs had
+  reporting switched off (verified: nothing is created).
+- **Transparency:** the models recognise printed text and page layout; they
+  generate no content. Books with machine-read pages carry a note; unsure
+  pages are flagged ("recognized-unsure") or left as pictures. The About
+  window says that machine-learning models are used and run locally.
+- **Open:** the self-built runtime has not been built yet; the workflow
+  step is untested until the first release run. The privacy policy should
+  mention on-device text recognition when the legal texts are written
+  (owner's decision).
+- **Correction, later the same day:** the first measurements of the script
+  readers (15 to 30 % of letters wrong, Korean, Arabic and Hindi unusable)
+  were wrong. On the Mac the runtime wrapper had silently chosen Apple's
+  neural accelerator, which computes with less precision; Linux and Windows
+  were never affected. The models are now pinned to the processor on every
+  system, all six script readers are shipped, and the documented figures
+  are the re-measured ones.
+- **2026-12-10, drawing pages:** the PDF library's page-drawing feature is
+  switched on (pdf_oxide `rendering`), to read pages whose text cannot be
+  decoded with the same on-device text recognition. Rule: licences (only
+  permissive code), AI Act transparency. Decision: 17 new components, all
+  MIT, Apache-2.0, BSD or Zlib, listed in THIRD-PARTY-NOTICES.txt; nothing
+  leaves the computer; the result says which pages were read this way
+  (notice "redrawn").

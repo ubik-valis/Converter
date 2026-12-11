@@ -14,11 +14,14 @@ pub enum Error {
     /// The PDF engine failed in an unexpected way.
     Internal(String),
     Io(std::io::Error),
+    /// The caller asked to stop (see `convert_pdf_watched`).
+    Cancelled,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Cancelled => write!(f, "the conversion was stopped"),
             Error::InvalidPdf(m) => write!(f, "this file is not a readable PDF ({m})"),
             Error::PasswordRequired => {
                 write!(f, "this PDF is password-protected and cannot be converted")

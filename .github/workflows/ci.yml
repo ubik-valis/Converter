@@ -32,6 +32,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      # Models for text recognition, and Microsoft's official runtime for
+      # the tests only: the converter switches its usage reporting off
+      # before loading it. Releases build their own runtime without it.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            app/models
+            target/onnxruntime-dev
+          key: models-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch_models.py') }}
+      - name: Fetch the text-recognition models
+        run: python scripts/fetch_models.py --dev-runtime
       - name: Test
         run: cargo test --workspace --no-fail-fast --locked
 

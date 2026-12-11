@@ -1,0 +1,15 @@
+Converter ships these third-party files in this folder.
+
+PP-OCRv6_small_det, PP-OCRv6_small_rec, PP-DocLayoutV4,
+cyrillic_, el_, arabic_, korean_, devanagari_ and th_PP-OCRv5_mobile_rec
+  Copyright (c) PaddlePaddle Authors. Licensed under the Apache License,
+  Version 2.0. Source: https://huggingface.co/PaddlePaddle and
+  https://github.com/PaddlePaddle/PaddleOCR. The files are unmodified.
+  A copy of the licence: https://www.apache.org/licenses/LICENSE-2.0 and in
+  THIRD-PARTY-NOTICES.txt.
+
+ONNX Runtime
+  Copyright (c) Microsoft Corporation. MIT License. Built from the
+  unmodified source of version 1.32.0 (https://github.com/microsoft/onnxruntime)
+  with usage reporting left out (--no_telemetry). Its own third-party
+  notices: ThirdPartyNotices.txt in that repository.

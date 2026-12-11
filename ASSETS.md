@@ -7,9 +7,20 @@ Every piece of artwork, font, sound or other creative asset in this repository.
 | App icon (open book on a rounded square) | `app/icons/*`, `site/icon.png` | Original work for this project, drawn by `app/icons/make_icon.py` | Same as the project | 2026-12-10 |
 | Interface icons (folder, info, shield, page, cross) | inline SVG in `app/ui/index.html`, `site/index.html` | Original work for this project | Same as the project | 2026-12-10 |
 | README pictures (app window, review screen, sample page before and after, sample table) | `docs/images/*` | Made for this project: the interface rendered with sample file names, and an original sample text printed to PDF and converted with this tool | Same as the project | 2026-12-10 |
+| Scanned-page test picture | `tests/fixtures/scanned-page.png` | Made for this project: an original text rendered in a system font and saved as a picture | Same as the project | 2026-12-10 |
+| Worn-page test pictures (German, Japanese, Russian) and scanned textbook page | `tests/fixtures/worn-*.jpg`, `tests/fixtures/scanned-textbook.png` | Made for this project: original texts rendered in system fonts, saved as pictures and degraded by a script | Same as the project | 2026-12-10 |
+| PP-OCRv6_small_det, PP-OCRv6_small_rec (text recognition models) | shipped in `app/models/text-lines`, `app/models/text`; fetched by `scripts/fetch_models.py`, not in git | https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx, https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx (PaddlePaddle Authors) | Apache-2.0 | 2026-12-10 |
+| PP-DocLayoutV4 (page layout model) | shipped in `app/models/layout`; fetched, not in git | https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx (PaddlePaddle Authors) | Apache-2.0 | 2026-12-10 |
+| cyrillic_, el_, arabic_, korean_, devanagari_, th_PP-OCRv5_mobile_rec (script readers) | shipped in `app/models/*_PP-OCRv5_mobile_rec`; fetched, not in git | https://huggingface.co/PaddlePaddle (the `_onnx` repositories of the same names) | Apache-2.0 | 2026-12-10 |
+| ONNX Runtime 1.32.0 (runs the models) | shipped in `app/models` as a library built from source by the release workflow with `--no_telemetry` | https://github.com/microsoft/onnxruntime (Microsoft) | MIT | 2026-12-10 |
 
 Notes
 
+- Model licences were checked on 2026-12-10 at the source: the licence tag
+  of each repository under the PaddlePaddle account on Hugging Face and the
+  `LICENSE` file of PaddlePaddle/PaddleOCR on GitHub. Exact revisions and
+  SHA-256 sums are pinned in `scripts/fetch_models.py`; the attribution
+  shipped with the app is `app/models/NOTICE.txt`.
 - No fonts are bundled; the app and the website use the system font.
 - No SF Symbols, stock images, music or third-party artwork are used.
 - No creative work was commissioned or paid for.

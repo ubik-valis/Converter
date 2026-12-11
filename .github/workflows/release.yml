@@ -43,10 +43,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, cli: converter }
-          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, cli: converter }
-          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, cli: converter }
-          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, cli: converter.exe }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, cli: converter, ort_args: "--osx_arch arm64 --apple_deploy_target 11.0", ort_built: "libonnxruntime.1.32.0.dylib", ort_name: libonnxruntime.dylib }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, cli: converter, ort_args: "--osx_arch x86_64 --apple_deploy_target 11.0", ort_built: "libonnxruntime.1.32.0.dylib", ort_name: libonnxruntime.dylib }
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, cli: converter, ort_args: "", ort_built: "libonnxruntime.so.1.32.0", ort_name: libonnxruntime.so }
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, cli: converter.exe, ort_args: "", ort_built: "onnxruntime.dll", ort_name: onnxruntime.dll }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -62,6 +62,46 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
       - name: Test
         run: cargo test --workspace --no-fail-fast --locked
+
+      # Text recognition: models, and a runtime for them that is built here
+      # from source WITHOUT Microsoft's usage reporting. Microsoft's own
+      # builds report to Microsoft by default and must never be shipped.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the models (pinned revisions, checksums verified)
+        run: python scripts/fetch_models.py
+      - name: Restore the runtime built without usage reporting
+        id: runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime-out
+          key: onnxruntime-1.32.0-no-telemetry-${{ matrix.target }}-v1
+      - name: Build ONNX Runtime without usage reporting
+        if: steps.runtime.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git clone --depth 1 --branch v1.32.0 --recursive --shallow-submodules https://github.com/microsoft/onnxruntime ort-src
+          cd ort-src
+          python tools/ci_build/build.py --build_dir build --config Release \
+            --build_shared_lib --parallel --skip_tests --skip_submodule_sync \
+            --compile_no_warning_as_error --no_telemetry ${{ matrix.ort_args }}
+          mkdir -p ../runtime-out
+          built="$(find build -type f -name '${{ matrix.ort_built }}' | head -n 1)"
+          test -n "$built"
+          cp "$built" "../runtime-out/${{ matrix.ort_name }}"
+      - name: Put the runtime with the models, and prove it cannot report
+        shell: bash
+        run: |
+          lib="runtime-out/${{ matrix.ort_name }}"
+          test -s "$lib"
+          # Marks of Microsoft's reporting SDK (1DS) in the library.
+          if grep -a -q -e "Applications6Events" -e "Events@Applications@Microsoft" -e "DeveloperTools/.onnxruntime" "$lib"; then
+            echo "::error::The ONNX Runtime library contains usage-reporting code. It must be built with --no_telemetry."
+            exit 1
+          fi
+          cp "$lib" app/models/
+          cp LICENSE app/models/LICENSE-Converter.txt
       - uses: taiki-e/install-action@v2
         with:
           tool: tauri-cli
@@ -100,6 +140,10 @@ jobs:
           dir="converter-cli-${{ github.ref_name }}-${{ matrix.name }}"
           mkdir "$dir"
           cp "target/${{ matrix.target }}/release/${{ matrix.cli }}" README.md THIRD-PARTY-NOTICES.txt "$dir/"
+          # The command-line tool looks for the models next to itself.
+          mkdir "$dir/models"
+          cp -R app/models/. "$dir/models/"
+          rm -f "$dir/models/README.md" "$dir/models/LICENSE-Converter.txt"
           if [ -f LICENSE ]; then cp LICENSE "$dir/"; fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$dir.zip" "$dir"

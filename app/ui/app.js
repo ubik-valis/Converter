@@ -37,7 +37,7 @@ function render(item) {
   reveal.hidden = true;
   review.hidden = true;
   if (item.state === "waiting") status.textContent = t.waiting;
-  if (item.state === "working") status.textContent = t.working;
+  if (item.state === "working") status.textContent = item.reading ? t.reading(item.reading.page, item.reading.pages) : t.working;
   if (item.state === "failed") status.textContent = item.error;
   delete el.dataset.quality;
   el.toggleAttribute("data-problem", item.state === "failed" || (item.state === "done" && item.result.quality !== "good"));
@@ -97,7 +97,12 @@ function add(found) {
   const remove = el.querySelector(".remove");
   remove.setAttribute("aria-label", t.remove(item.name));
   remove.addEventListener("click", () => {
-    if (item.state === "working") return;
+    if (item.state === "working") {
+      // Stop it; the row goes when the conversion has let go.
+      item.cancelled = true;
+      tauri.core.invoke("cancel");
+      return;
+    }
     forget(item);
     items.splice(items.indexOf(item), 1);
     el.remove();
@@ -147,6 +152,13 @@ async function work() {
       item.state = "done";
       announce(t.announceDone(item.name));
     } catch (e) {
+      if (item.cancelled) {
+        items.splice(items.indexOf(item), 1);
+        item.el.remove();
+        announce(t.announceStopped(item.name));
+        refresh();
+        continue;
+      }
       item.state = "failed";
       item.error = t.err[e && e.code] || t.err.internal;
       announce(t.announceFail(item.name));
@@ -155,6 +167,16 @@ async function work() {
     refresh();
   }
   busy = false;
+}
+
+// While the pages of a scan are read, say which one.
+if (tauri) {
+  tauri.event.listen("reading", (e) => {
+    const item = items.find((i) => i.state === "working");
+    if (!item) return;
+    item.reading = e.payload;
+    render(item);
+  });
 }
 
 // --- review and fix ----------------------------------------------------------------

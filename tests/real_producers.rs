@@ -528,3 +528,240 @@ fn chrome_many_scripts() {
         );
     }
 }
+
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    hay[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|i| i + from)
+}
+
+fn number_at(b: &[u8], at: usize) -> usize {
+    let digits: Vec<u8> = b[at..]
+        .iter()
+        .copied()
+        .take_while(u8::is_ascii_digit)
+        .collect();
+    String::from_utf8(digits).unwrap().parse().unwrap()
+}
+
+/// The same PDF with its fonts' character tables and its own character
+/// mappings taken out: the letters are still drawn, but nothing says which
+/// letters they are. This is how text that "copies as rubbish" comes about.
+fn without_character_mappings(pdf: &[u8]) -> Vec<u8> {
+    use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+    use std::io::{Read, Write};
+    // (number, body between "obj" and "endobj")
+    let mut objects: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut at = 0;
+    while let Some(i) = find(pdf, b" 0 obj", at) {
+        let start = pdf[..i]
+            .iter()
+            .rposition(|c| !c.is_ascii_digit())
+            .map_or(0, |p| p + 1);
+        let end = find(pdf, b"endobj", i).unwrap();
+        objects.push((number_at(pdf, start), pdf[i + 6..end].to_vec()));
+        at = end;
+    }
+    let mut fonts = Vec::new();
+    let mut at = 0;
+    while let Some(i) = find(pdf, b"/FontFile2 ", at) {
+        fonts.push(number_at(pdf, i + 11));
+        at = i + 11;
+    }
+    assert!(!fonts.is_empty(), "the browser embedded no fonts");
+    for (n, body) in &mut objects {
+        if fonts.contains(n) {
+            let s = find(body, b"stream\n", 0).unwrap();
+            let e = find(body, b"\nendstream", s).unwrap();
+            let mut font = Vec::new();
+            ZlibDecoder::new(&body[s + 7..e])
+                .read_to_end(&mut font)
+                .unwrap();
+            let tables = 12 + 16 * u16::from_be_bytes([font[4], font[5]]) as usize;
+            let tag = find(&font[..tables], b"cmap", 0).unwrap();
+            font[tag + 3] = b'q';
+            let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+            z.write_all(&font).unwrap();
+            let z = z.finish().unwrap();
+            let len = find(body, b"/Length ", 0).unwrap() + 8;
+            let old = body[len..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            let mut new = body[..len].to_vec();
+            new.extend(z.len().to_string().bytes());
+            new.extend(&body[len + old..s + 7]);
+            new.extend(z);
+            new.extend(b"\nendstream\n");
+            *body = new;
+        }
+        while let Some(i) = find(body, b"/ToUnicode", 0) {
+            body[i + 1] = b'X';
+        }
+    }
+    let t0 = find(pdf, b"trailer", 0).unwrap();
+    let t1 = find(pdf, b"startxref", t0).unwrap();
+    let mut out = b"%PDF-1.4\n".to_vec();
+    objects.sort_by_key(|o| o.0);
+    let top = objects.last().unwrap().0 + 1;
+    let mut offsets = vec![None; top];
+    for (n, body) in &objects {
+        offsets[*n] = Some(out.len());
+        out.extend(format!("{n} 0 obj").bytes());
+        out.extend(body);
+        out.extend(b"endobj\n");
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {top}\n0000000000 65535 f \n").bytes());
+    for o in &offsets[1..] {
+        match o {
+            Some(o) => out.extend(format!("{o:010} 00000 n \n").bytes()),
+            None => out.extend(b"0000000000 65535 f \n"),
+        }
+    }
+    out.extend(&pdf[t0..t1]);
+    out.extend(format!("startxref\n{xref}\n%%EOF\n").bytes());
+    out
+}
+
+/// Some PDFs show text that their fonts give no meaning to: it can be seen
+/// but not copied. Such pages are drawn and read like scans.
+#[test]
+fn chrome_page_whose_text_cannot_be_decoded_is_read_from_its_picture() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome or Chromium found");
+        return;
+    };
+    let page = include_str!("fixtures/textbook-page.html");
+    let pdf = without_character_mappings(&print(&chrome, "unreadable", page, false));
+
+    // Without recognition the text is lost, and the book says so.
+    let plain = converter::convert_pdf_with(pdf.clone(), &options(), None).unwrap();
+    assert!(plain.issues.iter().any(|i| i.code == "undecodable"));
+    assert!(!plain.epub.is_empty());
+
+    converter::ocr::models::set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/app/models"));
+    let Some(dir) = converter::ocr::models::folder() else {
+        eprintln!("skipped: the models are not here (scripts/fetch_models.py)");
+        return;
+    };
+    let models = converter::ocr::models::load(&dir).expect("the models load");
+    let c = converter::convert_pdf_with(pdf, &options(), Some(&models)).unwrap();
+    let got: Vec<String> = c.document.blocks.iter().map(|b| b.text()).collect();
+    let got = got.join("\n");
+    assert!(got.contains("3.2 Free Fall"), "{got}");
+    assert!(
+        got.contains("Galileo showed that a heavy ball and a light one reach the ground together.")
+    );
+    assert!(got.contains("Measured values"));
+    assert!(
+        !c.issues
+            .iter()
+            .any(|i| i.severity == converter::quality::Severity::Poor)
+    );
+    assert!(c.issues.iter().any(|i| i.code == "redrawn"));
+    assert!(!c.issues.iter().any(|i| i.code == "recognized"));
+    // The formula and the chart come along as pictures, the table as a
+    // table.
+    let count = |f: fn(&B) -> bool| c.document.blocks.iter().filter(|b| f(b)).count();
+    assert_eq!(count(|b| matches!(b, B::Image { .. })), 2);
+    assert_eq!(count(|b| matches!(b, B::Table { .. })), 1);
+    assert!(got.contains("11.04"), "{got}");
+}
+
+/// A chart drawn with lines and curves has no picture in the PDF. It is
+/// cut out of the drawn page, with the names of its axes; its caption and
+/// the table below it stay text.
+#[test]
+fn chrome_drawn_chart_becomes_a_picture() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome or Chromium found");
+        return;
+    };
+    let page = include_str!("fixtures/textbook-page.html");
+    // Without any text recognition: drawings need none.
+    let pdf = print(&chrome, "figure", page, false);
+    let c = converter::convert_pdf_with(pdf, &options(), None).unwrap();
+    let shape: Vec<String> = c
+        .document
+        .blocks
+        .iter()
+        .map(|b| match b {
+            B::Image { .. } => "picture".to_string(),
+            B::Table { .. } => "table".to_string(),
+            _ => b.text(),
+        })
+        .collect();
+    let at = shape
+        .iter()
+        .position(|s| s == "picture")
+        .expect("a picture");
+    assert_eq!(shape.iter().filter(|s| *s == "picture").count(), 1);
+    assert!(shape[at - 1].ends_with("as the curve in Figure 3.1 shows."));
+    assert_eq!(shape[at + 1], "Figure 3.1 Distance fallen against time.");
+    assert!(shape.contains(&"table".to_string()));
+    // The names of the axes are in the picture, not in the text.
+    assert!(!shape.iter().any(|s| s.contains("time in seconds")));
+    let picture = &c.document.assets[0];
+    assert!(picture.width > 600 && picture.height > 300);
+    assert!(!c.issues.iter().any(|i| i.code == "drawings"));
+    epubcheck::validate(&c.epub);
+}
+
+/// A formula on a line of its own cannot be rebuilt from the letters of
+/// the PDF. Where the layout model is at hand, it is cut out of the drawn
+/// page, together with its number; without the model it stays text.
+#[test]
+fn chrome_displayed_formula_becomes_a_picture() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome or Chromium found");
+        return;
+    };
+    converter::ocr::models::set_folder(concat!(env!("CARGO_MANIFEST_DIR"), "/app/models"));
+    let Some(dir) = converter::ocr::models::folder().filter(|d| d.join("layout").is_dir()) else {
+        eprintln!("skipped: the models are not here (scripts/fetch_models.py)");
+        return;
+    };
+    let models = converter::ocr::models::load(&dir).expect("the models load");
+    let page = include_str!("fixtures/textbook-page.html");
+    let pdf = print(&chrome, "formula", page, false);
+    let c = converter::convert_pdf_with(pdf, &options(), Some(&models)).unwrap();
+    let shape: Vec<String> = c
+        .document
+        .blocks
+        .iter()
+        .map(|b| match b {
+            B::Image { asset } => format!("picture {:?}", c.document.assets[*asset].alt),
+            _ => b.text(),
+        })
+        .collect();
+    let at = shape
+        .iter()
+        .position(|s| s == "picture Some(\"Formula\")")
+        .expect("the formula as a picture");
+    assert!(shape[at - 1].ends_with("follows from the constant acceleration g:"));
+    assert!(shape[at + 1].starts_with("The speed grows in proportion to the time"));
+    // Neither the formula nor its number is left in the text.
+    assert!(
+        !shape
+            .iter()
+            .any(|s| s.contains("(3.4)") || s.contains('\u{bd}'))
+    );
+    // A wide strip, black on white.
+    let formula = c
+        .document
+        .assets
+        .iter()
+        .find(|a| a.alt.as_deref() == Some("Formula"))
+        .unwrap();
+    assert!(formula.width > 6 * formula.height);
+    assert_eq!(formula.mime, "image/png");
+    // The page was only looked at, not read: its text is the PDF's own.
+    assert!(
+        !c.issues
+            .iter()
+            .any(|i| i.code == "recognized" || i.code == "redrawn")
+    );
+    epubcheck::validate(&c.epub);
+}

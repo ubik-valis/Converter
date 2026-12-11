@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Desktop app for the converter"
+license = "MIT"
 publish = false
 
 [build-dependencies]

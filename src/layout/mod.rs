@@ -612,8 +612,7 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     let (mut bad, mut total_chars) = (0usize, 0usize);
     for g in page_rows.iter().flatten().flat_map(|r| r.gs.iter()) {
         total_chars += 1;
-        let c = g.ch as u32;
-        if g.ch == '\u{fffd}' || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000 {
+        if crate::pdf::undecodable(g.ch) {
             bad += 1;
         }
     }
@@ -1242,10 +1241,47 @@ pub fn analyze(mut raw: RawDoc, opts: &Options) -> (Document, Vec<Issue>) {
     if text_chars < 20 * n_pages && full_page_images * 2 >= n_pages {
         warnings.push(Issue::poor(
             "scan",
-            "This PDF looks like a scan without a text layer. Text recognition is not available yet, so the pages are kept as images.",
+            "This PDF looks like a scan without a text layer, and no text could be read from it, so the pages are kept as images.",
         ));
     } else if text_chars == 0 {
         warnings.push(Issue::poor("no-text", "No text was found in this PDF."));
+    }
+    if raw.redrawn_pages > 0 {
+        let n = raw.redrawn_pages;
+        warnings.push(Issue::check(
+            "redrawn",
+            format!(
+                "The text of {} page{} could not be decoded, so {} read from {} picture by automatic text recognition on this computer. Expect some misread words, and no bold or italic.",
+                n,
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "it was" } else { "they were" },
+                if n == 1 { "its" } else { "their" },
+            ),
+        ));
+    }
+    if raw.recognized_pages > raw.redrawn_pages {
+        let n = raw.recognized_pages - raw.redrawn_pages;
+        warnings.push(Issue::check(
+            "recognized",
+            format!(
+                "{} scanned page{} read by automatic text recognition on this computer. Expect some misread words.",
+                n,
+                if n == 1 { " was" } else { "s were" }
+            ),
+        ));
+    }
+    if raw.unsure_pages > 0 {
+        let n = raw.unsure_pages;
+        let message = format!(
+            "On {} scanned page{} the text recognition was not sure of what it read. Expect many mistakes there.",
+            n,
+            if n == 1 { "" } else { "s" }
+        );
+        warnings.push(if n * 2 > raw.recognized_pages {
+            Issue::poor("recognized-unsure", message)
+        } else {
+            Issue::check("recognized-unsure", message)
+        });
     }
     if bad > 0 {
         if bad * 3 > total_chars {

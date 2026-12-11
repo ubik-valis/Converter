@@ -19,6 +19,9 @@ Options:
       --title <text>     Book title (default: taken from the PDF)
       --author <text>    Author (default: taken from the PDF)
       --language <tag>   Language, e.g. en or de (default: detected)
+      --no-text-recognition
+                         Keep scanned pages as pictures instead of reading
+                         their text
   -q, --quiet            Do not print notes about the conversion
   -h, --help             Show this help
   -V, --version          Show the version
@@ -110,6 +113,10 @@ fn main() -> ExitCode {
             "--title" => value("--title").map(|v| opts.title = Some(v)),
             "--author" => value("--author").map(|v| opts.author = Some(v)),
             "--language" => value("--language").map(|v| opts.language = Some(v)),
+            "--no-text-recognition" => {
+                opts.no_text_recognition = true;
+                Ok(())
+            }
             s if s.starts_with('-') && s.len() > 1 => {
                 eprintln!("error: unknown option {s}\n\n{USAGE}");
                 Err(ExitCode::from(2))

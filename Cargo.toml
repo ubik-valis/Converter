@@ -4,16 +4,21 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Convert PDF documents into reflowable EPUB e-books"
+license = "MIT"
 publish = false
 
 [dependencies]
 flate2 = "1.1.11"
-pdf_oxide = "0.3.78"
+pdf_oxide = { version = "0.3.78", features = ["rendering"] }
 unicode-normalization = "0.1.26"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ndarray = "0.17"
+# The library itself is loaded at run time from the folder that holds the
+# models; nothing is downloaded while building.
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23"] }
 
 [dev-dependencies]
 flate2 = { version = "1.1.11", default-features = false }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 md-5 = "0.11.0"
 roxmltree = "0.21.2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
@@ -21,6 +26,31 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 [workspace]
 members = ["app"]
 
+# Picture handling is far too slow unoptimised; tests read whole pages.
+[profile.dev]
+opt-level = 1
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.ndarray]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "VNObservation",
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNTypes",
+] }
